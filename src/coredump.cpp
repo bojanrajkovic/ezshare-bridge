@@ -38,12 +38,12 @@ void logCrash() {
         logEvent("error", "crashed", {text("error", esp_err_to_name(err))});
         return;
     }
-    const String sha(reinterpret_cast<const char*>(summary->app_elf_sha256),
+    const String id(reinterpret_cast<const char*>(summary->app_elf_sha256),
                      strnlen(reinterpret_cast<const char*>(summary->app_elf_sha256), APP_ELF_SHA256_SZ));
     logEvent("error", "crashed",
              {text("task", String(summary->exc_task)), text("pc", hex(summary->exc_pc)),
               text("ra", hex(summary->ex_info.ra)), text("mcause", hex(summary->ex_info.mcause)),
-              text("mtval", hex(summary->ex_info.mtval)), text("elf_sha256", sha)});
+              text("mtval", hex(summary->ex_info.mtval)), text("build_id", id.substring(0, 9))});
 }
 
 bool sendCoredump(const std::function<void(size_t)>& onSize, Print& out) {
