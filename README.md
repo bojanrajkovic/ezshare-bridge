@@ -139,6 +139,37 @@ The XIAO's user LED (GPIO15) shows what the bridge is doing:
 `POST /restart` with Digest auth, the user `bridge` and the OTA password from `include/secrets.h`. A
 restart doesn't power-cycle the ez Share card; only the CPAP can do that.
 
+## Crashes
+
+When the bridge panics or a task or interrupt watchdog resets it, the bridge saves a core dump
+to flash. At the next boot, the bridge logs a `crashed` event with the crashed task and its
+registers. The dump stays in flash until you erase it. The `ezshare_bridge_coredump_present`
+metric is 1 while a dump is in flash. A new crash overwrites an old dump.
+
+```bash
+mise run coredump <host>
+```
+
+`mise run coredump` downloads the dump to `.pio/coredumps/`, prints the crashed task's
+backtrace and registers, and then erases the dump. It sends `GET /coredump` and
+`DELETE /coredump`. Both use the Digest login that `/restart` uses, because the dump contains
+every task's stack, which can include Wi-Fi keys.
+
+Decoding needs `firmware.elf` from the build that crashed. The `elf_sha256` field of the
+`crashed` event is the start of that file's SHA-256. Before decoding, `mise run coredump`
+compares the hash in the dump with the SHA-256 of `.pio/build/c6/firmware.elf`. If the hashes
+differ, it stops and leaves the dump on the bridge.
+
+To find the version that crashed, read `version` from the last `boot` event before the crash.
+If a new image crashed and the bootloader rolled back, read it from the `image_rejected` event
+instead. Check out that version, build it, and decode the saved dump:
+
+```bash
+uvx --from esp-coredump esp-coredump info_corefile -t raw -c .pio/coredumps/<file>.bin \
+  -g ~/.platformio/packages/tool-riscv32-esp-elf-gdb/bin/riscv32-esp-elf-gdb \
+  .pio/build/c6/firmware.elf
+```
+
 ## Metrics
 
 `GET /metrics` returns Prometheus text format:
@@ -153,6 +184,7 @@ restart doesn't power-cycle the ez Share card; only the CPAP can do that.
 | `ezshare_bridge_pending_files` | Work the last run left for the next one: files, or a folder it didn't reach |
 | `ezshare_bridge_sd_ok`, `ezshare_bridge_sd_free_bytes` | The bridge's microSD. Free space takes a full scan of the card's FAT, so it's measured after each sync and missing until the first one. |
 | `ezshare_bridge_wifi_rssi_dbm{network}` | Signal on your network (`home`) and the card's (`ezshare`, as of the last run) |
+| `ezshare_bridge_coredump_present` | 1 while flash holds a core dump |
 | `ezshare_bridge_uptime_seconds`, `ezshare_bridge_free_heap_bytes`, `ezshare_bridge_build_info{version}` | Device health |
 
 A run reports the first failure it hit:
@@ -186,6 +218,8 @@ survives restarts (`/.bridge/runs`), so one run's lines can be read together.
 | `image_confirmed` | `version`: the new image confirmed itself after a minute, so the bootloader keeps it |
 | `confirm_failed` | `error`: the new image couldn't confirm itself, so the bridge restarts into the previous image at the five-minute deadline |
 | `image_rejected` | `version`: the image that the bootloader rejected |
+| `crashed` | `task`, `pc` (the program counter), `ra` (the return address), `mcause` and `mtval` (the RISC-V trap cause and value), `elf_sha256` (the first 9 hex digits of the crashed build's `firmware.elf` SHA-256): logged at the first boot after a panic, a task watchdog reset, or an interrupt watchdog reset. When the bridge can't read the dump, the event has only `error`. |
+| `coredump_erased` | none: `DELETE /coredump` erased the dump |
 | `copied` | `path`, `bytes`, `ms` (from the first request to the rename) |
 | `sync` | `result`, `files`, `bytes`, `pending`, `probes`, `folders` (night folders found on the card), `seconds`, `ezshare_rssi` (the card's signal when the run joined it), `home_rssi` (the home network's, after rejoining), `lookback_days` |
 | `join_failed` | `ssid`, `wifi_status` |

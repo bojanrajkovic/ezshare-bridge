@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "config.h"
+#include "coredump.h"
 #include "ezshare.h"
 #include "log.h"
 #include "sd.h"
@@ -194,6 +195,9 @@ void handleMetrics() {
         out += "ezshare_bridge_wifi_rssi_dbm{network=\"ezshare\"} " + String(metrics.ezshareRssi) + "\n";
     }
 
+    metric(out, "ezshare_bridge_coredump_present", "gauge", "Whether flash holds a core dump.");
+    out += "ezshare_bridge_coredump_present " + String(coredumpPresent() ? 1 : 0) + "\n";
+
     metric(out, "ezshare_bridge_uptime_seconds", "gauge", "Seconds since boot.");
     out += "ezshare_bridge_uptime_seconds " + String(millis() / 1000) + "\n";
     metric(out, "ezshare_bridge_free_heap_bytes", "gauge", "Free heap.");
@@ -275,14 +279,51 @@ void handlePropfind() {
 
 bool restartRequested = false;
 
-// Restarting starts a sync right away. The OTA password guards it, so another device on the
-// network can't keep the bridge restarting and syncing. Digest auth keeps the password off the
-// wire.
+// Checks the request's Digest login against the OTA password. Returns true on a match; otherwise
+// asks the client to log in and returns false.
+// The login stops other devices on the network from reading or erasing a core dump, and from
+// restarting the bridge over and over. Each restart starts a sync. Digest auth sends a hash of the
+// password instead of the password.
+bool authorized() {
+    if (server.authenticate("bridge", OTA_PASSWORD)) return true;
+    server.requestAuthentication(DIGEST_AUTH);
+    return false;
+}
+
+// Restarting starts a sync right away.
 void handleRestart() {
-    if (!server.authenticate("bridge", OTA_PASSWORD)) return server.requestAuthentication(DIGEST_AUTH);
+    if (!authorized()) return;
     logEvent("info", "restart_requested", {});
     server.send(202, "text/plain", "restarting\n");
     restartRequested = true;
+}
+
+// Streams the core dump. The dump contains every task's stack, which can include Wi-Fi keys, so this
+// handler requires the login too.
+void handleGetCoredump() {
+    if (!authorized()) return;
+    if (!coredumpPresent()) return server.send(404, "text/plain", "no core dump\n");
+    NetworkClient& client = server.client();
+    prepareToSend(client);
+    bool headersSent = false;
+    const bool sent = sendCoredump(
+        [&headersSent](size_t size) {
+            server.setContentLength(size);
+            server.sendHeader("Content-Disposition", "attachment; filename=\"coredump.bin\"");
+            server.send(200, "application/octet-stream", "");
+            headersSent = true;
+        },
+        client);
+    // After the handler sends the 200 headers, it can't report a flash read error as a 500, so the
+    // client gets a truncated body.
+    if (!sent && !headersSent) server.send(500, "text/plain", "can't read the core dump\n");
+}
+
+void handleDeleteCoredump() {
+    if (!authorized()) return;
+    if (!eraseCoredump()) return server.send(500, "text/plain", "can't erase the core dump\n");
+    logEvent("info", "coredump_erased", {});
+    server.send(204);
 }
 
 }  // namespace
@@ -293,6 +334,8 @@ void startWeb() {
     server.on("/metrics", HTTP_GET, handleMetrics);
     server.on("/log", HTTP_GET, handleLog);
     server.on("/restart", HTTP_POST, handleRestart);
+    server.on("/coredump", HTTP_GET, handleGetCoredump);
+    server.on("/coredump", HTTP_DELETE, handleDeleteCoredump);
     server.onNotFound([] { server.method() == HTTP_PROPFIND ? handlePropfind() : handleFiles(); });
     server.begin();
 }
