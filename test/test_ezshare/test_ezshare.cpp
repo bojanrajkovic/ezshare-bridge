@@ -358,6 +358,18 @@ static void test_window() {
     TEST_ASSERT_TRUE(inWindow(3, 0, 0));
 }
 
+static void test_fat_time() {
+    // 2026-12-09 14:37:58, packed as FAT stores it: seconds in 2 s steps, years from 1980.
+    const std::tm t = fatTime((46 << 9) | (12 << 5) | 9, (14 << 11) | (37 << 5) | 29);
+    TEST_ASSERT_EQUAL(126, t.tm_year);
+    TEST_ASSERT_EQUAL(11, t.tm_mon);
+    TEST_ASSERT_EQUAL(9, t.tm_mday);
+    TEST_ASSERT_EQUAL(14, t.tm_hour);
+    TEST_ASSERT_EQUAL(37, t.tm_min);
+    TEST_ASSERT_EQUAL(58, t.tm_sec);
+    TEST_ASSERT_EQUAL(-1, t.tm_isdst);  // FAT stores local time without a DST flag, so mktime() decides
+}
+
 static void test_parse_folder_name() {
     const auto d = parseFolderName("20261119");
     TEST_ASSERT_TRUE(d.has_value());
@@ -427,6 +439,7 @@ int main() {
     RUN_TEST(test_safe_names);
     RUN_TEST(test_json_escape);
     RUN_TEST(test_window);
+    RUN_TEST(test_fat_time);
     RUN_TEST(test_parse_folder_name);
     RUN_TEST(test_backfill_floor);
     return UNITY_END();

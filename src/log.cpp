@@ -1,10 +1,11 @@
 #include "log.h"
 
-#include <ESP8266WiFi.h>
-#include <SDFS.h>
+#include <SD.h>
+#include <WiFi.h>
 #include <WiFiUdp.h>
 #include <lwip/etharp.h>
 #include <lwip/netif.h>
+#include <lwip/tcpip.h>
 #include <time.h>
 
 #include "config.h"
@@ -23,7 +24,7 @@ constexpr size_t kRotateBytes = 256 * 1024;
 constexpr size_t kHardCapBytes = 1024 * 1024;
 
 uint32_t readShipped() {
-    fs::File f = SDFS.open(kShippedPath, "r");
+    fs::File f = SD.open(kShippedPath, "r");
     if (!f) return 0;
     const uint32_t offset = static_cast<uint32_t>(f.readString().toInt());
     f.close();
@@ -31,7 +32,7 @@ uint32_t readShipped() {
 }
 
 bool writeShipped(uint32_t offset) {
-    fs::File f = SDFS.open(kShippedPath, "w");
+    fs::File f = SD.open(kShippedPath, "w");
     if (!f) return false;
     f.print(offset);
     f.close();
@@ -41,8 +42,8 @@ bool writeShipped(uint32_t offset) {
 void maybeRotate(size_t size) {
     if (size < kRotateBytes) return;
     if (size < kHardCapBytes && readShipped() < size) return;
-    SDFS.remove(kOldLogPath);
-    SDFS.rename(kLogPath, kOldLogPath);
+    SD.remove(kOldLogPath);
+    SD.rename(kLogPath, kOldLogPath);
     writeShipped(0);
 }
 
@@ -96,10 +97,11 @@ void logEvent(const char* level, const char* event, std::initializer_list<LogFie
     Serial.print(line);
 
     if (!metrics.sdOk) return;
-    SDFS.mkdir("/.bridge");
-    fs::File f = SDFS.open(kLogPath, "a");
+    SD.mkdir("/.bridge");
+    fs::File f = SD.open(kLogPath, "a");
     if (!f) return;
     f.print(line);
+    f.flush();  // size() returns the size in the FAT directory entry, which counts only flushed writes
     const size_t size = f.size();
     f.close();
     maybeRotate(size);
@@ -132,16 +134,24 @@ int priority(const String& level) {
 // Right after the bridge joins a network, the gateway's MAC address is unknown. lwIP holds only
 // one packet per address it's still looking up, so a batch sent then loses all but its last
 // line: the boot line and a run's sync line went missing that way. Look the gateway up first.
+// Code outside the lwIP task must hold the lwIP core lock while it calls lwIP.
+bool gatewayKnown(const ip4_addr_t& gateway, bool request) {
+    struct eth_addr* mac = nullptr;
+    const ip4_addr_t* ip = nullptr;
+    LOCK_TCPIP_CORE();
+    const bool known = etharp_find_addr(netif_default, &gateway, &mac, &ip) >= 0;
+    if (!known && request) etharp_request(netif_default, &gateway);
+    UNLOCK_TCPIP_CORE();
+    return known;
+}
+
 bool gatewayResolved() {
     ip4_addr_t gateway;
     gateway.addr = static_cast<uint32_t>(WiFi.gatewayIP());
-    struct eth_addr* mac = nullptr;
-    const ip4_addr_t* ip = nullptr;
-    if (etharp_find_addr(netif_default, &gateway, &mac, &ip) >= 0) return true;
-    etharp_request(netif_default, &gateway);
+    if (gatewayKnown(gateway, true)) return true;
     for (int i = 0; i < 50; ++i) {
         delay(10);
-        if (etharp_find_addr(netif_default, &gateway, &mac, &ip) >= 0) return true;
+        if (gatewayKnown(gateway, false)) return true;
     }
     return false;
 }
@@ -149,10 +159,10 @@ bool gatewayResolved() {
 void shipLogs() {
     if (strlen(SYSLOG_HOST) == 0 || !metrics.sdOk || WiFi.status() != WL_CONNECTED) return;
     static IPAddress target;
-    if (!target.isSet() && !WiFi.hostByName(SYSLOG_HOST, target)) return;
+    if (target == IPAddress() && !WiFi.hostByName(SYSLOG_HOST, target)) return;
     if (!gatewayResolved()) return;  // the lines wait for the next call
 
-    fs::File f = SDFS.open(kLogPath, "r");
+    fs::File f = SD.open(kLogPath, "r");
     if (!f) return;
     uint32_t offset = readShipped();
     if (offset > f.size()) offset = 0;  // the file was replaced by hand
@@ -184,4 +194,4 @@ void shipLogs() {
     writeShipped(offset);
 }
 
-fs::File openLog() { return SDFS.open(kLogPath, "r"); }
+fs::File openLog() { return SD.open(kLogPath, "r"); }

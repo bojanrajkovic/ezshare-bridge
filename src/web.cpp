@@ -1,18 +1,19 @@
 #include "web.h"
 
-#include <ESP8266WebServer.h>
-#include <ESP8266WiFi.h>
-#include <SDFS.h>
+#include <SD.h>
+#include <WebServer.h>
+#include <WiFi.h>
 #include <time.h>
 
 #include "config.h"
 #include "ezshare.h"
 #include "log.h"
+#include "sd.h"
 #include "state.h"
 
 namespace {
 
-ESP8266WebServer server(80);
+WebServer server(80);
 
 constexpr const char* kFilesPrefix = "/files";
 
@@ -26,7 +27,7 @@ bool isServable(const String& path) {
 // The microSD path a URL names: "/" for /files and /files/, "/a/b" for /files/a/b. Empty for any
 // other URL, and for one that reaches outside the card's files or into a hidden or .part entry.
 String servedPath(const String& url) {
-    const String decoded = ESP8266WebServer::urlDecode(url);
+    const String decoded = WebServer::urlDecode(url);
     if (decoded == kFilesPrefix) return "/";
     if (!decoded.startsWith(String(kFilesPrefix) + "/")) return "";
     const String path = decoded.substring(strlen(kFilesPrefix));
@@ -42,31 +43,31 @@ String httpDate(time_t t) {
     return String(buf);
 }
 
-// Sent in chunks: DATALOG/ gains a line every night, so the page outgrows the heap in time.
+// Calls `visit` with each entry of the folder at `path`, skipping hidden entries and .part files.
+void forEachServable(const String& path, const std::function<void(const SdEntry&)>& visit) {
+    forEachEntry(path, [&](const SdEntry& e) {
+        if (!e.name.startsWith(".") && !e.name.endsWith(".part")) visit(e);
+    });
+}
+
+// Sends the index page for `path` in chunks. DATALOG/ gains a folder every night, so the page
+// keeps growing.
 void sendIndex(const String& path) {
-    fs::Dir dir = SDFS.openDir(path);
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "text/html", "<html><body><pre>\n");
-    while (dir.next()) {
-        const String name = dir.fileName();
-        if (name.startsWith(".") || name.endsWith(".part")) continue;
-        const String href = dir.isDirectory() ? name + "/" : name;
+    forEachServable(path, [](const SdEntry& e) {
+        const String href = e.isDir ? e.name + "/" : e.name;
         server.sendContent("<a href=\"" + href + "\">" + href + "</a>\n");
-    }
+    });
     server.sendContent("</pre></body></html>\n");
     server.sendContent("");
 }
 
-// A write gives up after this long without progress. The default 5 s cut downloads short on a
-// lossy link.
-constexpr uint32_t kWriteTimeoutMs = 30000;
-
 // Readies a client for a response body. Nagle's algorithm holds back a short final write until
-// the client ACKs, and clients delay their ACKs, so it's off.
-void prepareToSend(WiFiClient& client) {
-    client.setTimeout(kWriteTimeoutMs);
-    client.setNoDelay(true);
-}
+// the client ACKs, and clients delay their ACKs, so it's off. The core disconnects the client
+// when a write makes no progress for 10 s. That timeout is hardcoded, and rclone resumes the
+// download with a Range request.
+void prepareToSend(NetworkClient& client) { client.setNoDelay(true); }
 
 // Writes `len` bytes of `f`, from where it's positioned, to the client.
 void sendBytes(fs::File& f, uint32_t len) {
@@ -79,7 +80,7 @@ void sendBytes(fs::File& f, uint32_t len) {
 }
 
 void sendFile(const String& path) {
-    fs::File f = SDFS.open(path, "r");
+    fs::File f = SD.open(path, "r");
     if (!f) {
         server.send(404, "text/plain", "not found\n");
         return;
@@ -123,14 +124,14 @@ void handleFiles() {
 
     if (path.endsWith("/")) {
         const String dirPath = path.length() > 1 ? path.substring(0, path.length() - 1) : path;
-        if (dirPath != "/" && !SDFS.exists(dirPath)) {
+        if (dirPath != "/" && !SD.exists(dirPath)) {
             server.send(404, "text/plain", "not found\n");
             return;
         }
         sendIndex(dirPath);
         return;
     }
-    if (fs::File f = SDFS.open(path, "r")) {
+    if (fs::File f = SD.open(path, "r")) {
         const bool isDir = f.isDirectory();
         f.close();
         if (isDir) {
@@ -215,76 +216,61 @@ void handleLog() {
 }
 
 // Answers WebDAV PROPFIND, so rclone's webdav backend gets every file's size and date from one
-// request per folder instead of a HEAD per file. The server takes unknown methods for GET, so
-// this runs as a hook before routing. Read-only: every other DAV method falls through to the
-// normal handlers.
-ESP8266WebServer::ClientFuture handlePropfind(const String& method, const String& url, WiFiClient* client) {
-    if (method != "PROPFIND") return ESP8266WebServer::CLIENT_REQUEST_CAN_CONTINUE;
-
-    // The hook runs after the request line; the headers and body are still unread. A client that
-    // stops sending mustn't stall the bridge, so reading them has one deadline.
+// request per folder instead of a HEAD per file. PROPFIND is the only DAV method the bridge
+// implements. The server handles every other DAV method as a GET.
+void handlePropfind() {
+    // WebServer reads request bodies only for POST and similar methods. A PROPFIND body names the
+    // properties the client wants, but every response includes the same few, so this reads the
+    // body and discards it. Closing the connection with the body unread makes the TCP stack send a
+    // reset, which can truncate the response.
+    const long bodyLength = server.header("Content-Length").toInt();
+    NetworkClient& client = server.client();
     const uint32_t deadline = millis() + 2000;
-    client->setTimeout(2000);
-    bool depthZero = false;
-    long bodyLength = 0;
-    for (int lines = 0; lines < 32; ++lines) {
-        String line = client->readStringUntil('\n');
-        line.trim();
-        if (line.isEmpty()) break;
-        line.toLowerCase();
-        if (line.startsWith("depth:")) depthZero = line.endsWith("0");
-        if (line.startsWith("content-length:")) bodyLength = line.substring(15).toInt();
-    }
-    // The body only names the properties wanted, and every reply carries the same few.
-    while (bodyLength > 0 && client->connected() && static_cast<int32_t>(deadline - millis()) > 0) {
-        if (client->read() >= 0) {
-            --bodyLength;
+    for (long left = bodyLength; left > 0 && client.connected() && static_cast<int32_t>(deadline - millis()) > 0;) {
+        if (client.read() >= 0) {
+            --left;
         } else {
             delay(1);
         }
     }
 
-    String path = servedPath(url);
+    String path = servedPath(server.uri());
     if (path.length() > 1 && path.endsWith("/")) path.remove(path.length() - 1);
     fs::File f;
-    if (path.isEmpty() || !metrics.sdOk || !(path == "/" || (f = SDFS.open(path, "r")))) {
-        client->print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        return ESP8266WebServer::CLIENT_MUST_STOP;
+    if (path.isEmpty() || !metrics.sdOk || !(f = SD.open(path, "r"))) {
+        server.send(404, "text/plain", "not found\n");
+        return;
     }
-    const bool isDir = path == "/" || f.isDirectory();
     const String base = String(kFilesPrefix) + (path == "/" ? "" : path);
 
-    prepareToSend(*client);
+    prepareToSend(server.client());
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(207, "application/xml; charset=utf-8",
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:multistatus xmlns:D=\"DAV:\">\n");
     // One small write per entry made each wait for the client's delayed ACK, about 170 ms, so a
     // night's folder took over a minute. Entries go out a TCP segment's worth at a time.
-    std::string out =
-        "HTTP/1.1 207 Multi-Status\r\nContent-Type: application/xml; charset=utf-8\r\n"
-        "Connection: close\r\n\r\n<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:multistatus xmlns:D=\"DAV:\">\n";
+    std::string out;
     const auto flushIfFull = [&] {
         if (out.size() < 1400) return;
-        client->write(reinterpret_cast<const uint8_t*>(out.data()), out.size());
+        server.sendContent(out.data(), out.size());
         out.clear();
     };
-    if (!isDir) {
+    if (!f.isDirectory()) {
         out += ezshare::davResponse(base.c_str(), false, f.size(), httpDate(f.getLastWrite()).c_str());
     } else {
         out += ezshare::davResponse((base + "/").c_str(), true, 0, "");
-        if (!depthZero) {
-            fs::Dir dir = SDFS.openDir(path);
-            while (dir.next()) {
-                const String name = dir.fileName();
-                if (name.startsWith(".") || name.endsWith(".part")) continue;
-                const String href = base + "/" + name + (dir.isDirectory() ? "/" : "");
-                out += ezshare::davResponse(href.c_str(), dir.isDirectory(), dir.fileSize(),
-                                            httpDate(dir.fileTime()).c_str());
+        if (server.header("Depth") != "0") {
+            forEachServable(path, [&](const SdEntry& e) {
+                const String href = base + "/" + e.name + (e.isDir ? "/" : "");
+                out += ezshare::davResponse(href.c_str(), e.isDir, e.size, httpDate(e.modified).c_str());
                 flushIfFull();
-            }
+            });
         }
     }
+    f.close();
     out += "</D:multistatus>\n";
-    client->write(reinterpret_cast<const uint8_t*>(out.data()), out.size());
-    if (f) f.close();
-    return ESP8266WebServer::CLIENT_MUST_STOP;
+    server.sendContent(out.data(), out.size());
+    server.sendContent("");
 }
 
 bool restartRequested = false;
@@ -302,13 +288,12 @@ void handleRestart() {
 }  // namespace
 
 void startWeb() {
-    server.collectHeaders("Range");
-    server.addHook([](const String& method, const String& url, WiFiClient* client,
-                      ESP8266WebServer::ContentTypeFunction) { return handlePropfind(method, url, client); });
+    static const char* kHeaders[] = {"Range", "Depth", "Content-Length"};
+    server.collectHeaders(kHeaders, 3);
     server.on("/metrics", HTTP_GET, handleMetrics);
     server.on("/log", HTTP_GET, handleLog);
     server.on("/restart", HTTP_POST, handleRestart);
-    server.onNotFound(handleFiles);
+    server.onNotFound([] { server.method() == HTTP_PROPFIND ? handlePropfind() : handleFiles(); });
     server.begin();
 }
 

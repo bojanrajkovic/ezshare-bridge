@@ -2,15 +2,16 @@
 // serves it over HTTP for a puller on the home network. See README.md.
 #include <Arduino.h>
 #include <ArduinoOTA.h>
-#include <ESP8266WiFi.h>
-#include <ESP8266mDNS.h>
-#include <SDFS.h>
+#include <ESPmDNS.h>
+#include <WiFi.h>
+#include <esp_system.h>
 #include <time.h>
 
 #include "config.h"
 #include "ezshare.h"
 #include "led.h"
 #include "log.h"
+#include "sd.h"
 #include "state.h"
 #include "sync.h"
 #include "web.h"
@@ -28,8 +29,37 @@ void startMdns() {
     MDNS.end();
     if (MDNS.begin(BRIDGE_HOSTNAME)) {
         MDNS.addService("http", "tcp", 80);
-        MDNS.enableArduino(8266, true);
+        MDNS.enableArduino(3232, true);
     }
+}
+
+String resetReason() {
+    const esp_reset_reason_t reason = esp_reset_reason();
+    switch (reason) {
+        case ESP_RST_POWERON: return "power_on";
+        case ESP_RST_EXT: return "external";
+        case ESP_RST_SW: return "software";
+        case ESP_RST_PANIC: return "panic";
+        case ESP_RST_INT_WDT: return "interrupt_watchdog";
+        case ESP_RST_TASK_WDT: return "task_watchdog";
+        case ESP_RST_WDT: return "watchdog";
+        case ESP_RST_DEEPSLEEP: return "deep_sleep";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_SDIO: return "sdio";
+        case ESP_RST_USB: return "usb";
+        case ESP_RST_JTAG: return "jtag";
+        case ESP_RST_PWR_GLITCH: return "power_glitch";
+        case ESP_RST_CPU_LOCKUP: return "cpu_lockup";
+        default: return String(static_cast<int>(reason));
+    }
+}
+
+void useExternalAntenna() {
+    pinMode(kRfSwitchPowerPin, OUTPUT);
+    digitalWrite(kRfSwitchPowerPin, LOW);
+    delay(100);  // Seeed's example waits this long for the switch to power up
+    pinMode(kAntennaSelectPin, OUTPUT);
+    digitalWrite(kAntennaSelectPin, HIGH);
 }
 
 bool timeIsSet() { return time(nullptr) > 1700000000; }
@@ -50,30 +80,32 @@ void setup() {
     Serial.printf("\nezshare-bridge %s\n", BRIDGE_VERSION);
     startLed();
 
-    SDFS.setConfig(SDFSConfig(SD_CS_PIN, SPI_HALF_SPEED));
-    metrics.sdOk = SDFS.begin();
+    useExternalAntenna();
+    metrics.sdOk = mountSd();
     if (!metrics.sdOk) Serial.println("microSD did not mount");
 
     WiFi.persistent(false);  // credentials are compiled in; don't wear the flash rewriting them
+    WiFi.setHostname(BRIDGE_HOSTNAME);  // the core sends it in DHCP requests once mode() starts the station
     WiFi.mode(WIFI_STA);
     // Modem sleep turns the radio off between beacons. On a weak link it drops and delays enough
     // packets to cut file downloads short, and the bridge runs on USB power anyway.
-    WiFi.setSleepMode(WIFI_NONE_SLEEP);
+    WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
     while (!connectWifi(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, JOIN_TIMEOUT_SECONDS * 1000UL)) {
         Serial.println("home network: retrying");
     }
-    configTime(TZ_STRING, NTP_SERVER);
+    configTzTime(TZ_STRING, NTP_SERVER);
     // Give NTP a moment so the boot line carries a real timestamp; "up" orders it regardless.
     for (int i = 0; i < 50 && time(nullptr) < 1700000000; ++i) delay(100);
     logEvent("info", "boot",
-             {text("version", BRIDGE_VERSION), text("reset_reason", ESP.getResetReason()),
+             {text("version", BRIDGE_VERSION), text("reset_reason", resetReason()),
               text("ip", WiFi.localIP().toString()), num("sd_ok", metrics.sdOk ? 1 : 0),
               num("lookback_days", LOOKBACK_DAYS)});
 
     ArduinoOTA.setHostname(BRIDGE_HOSTNAME);
     ArduinoOTA.setPassword(OTA_PASSWORD);
-    ArduinoOTA.begin(false);  // startMdns() announces the OTA service
+    ArduinoOTA.setMdnsEnabled(false);  // startMdns() announces the OTA service
+    ArduinoOTA.begin();
     startMdns();
     startWeb();
 }
@@ -81,7 +113,6 @@ void setup() {
 void loop() {
     handleWeb();
     ArduinoOTA.handle();
-    MDNS.update();
 
     if (millis() - lastShipMs >= kShipIntervalMs) {
         lastShipMs = millis();

@@ -279,4 +279,19 @@ bool inWindow(int hour, int startHour, int endHour) {
     return hour >= startHour || hour < endHour;
 }
 
+// A FAT date stores years since 1980 in bits 15-9, the month in bits 8-5 and the day in bits
+// 4-0. A FAT time stores hours in bits 15-11, minutes in bits 10-5 and seconds divided by 2 in
+// bits 4-0.
+std::tm fatTime(uint16_t date, uint16_t time) {
+    std::tm t{};
+    t.tm_year = (date >> 9) + 80;
+    t.tm_mon = ((date >> 5) & 0x0F) - 1;
+    t.tm_mday = date & 0x1F;
+    t.tm_hour = time >> 11;
+    t.tm_min = (time >> 5) & 0x3F;
+    t.tm_sec = (time & 0x1F) * 2;
+    t.tm_isdst = -1;
+    return t;
+}
+
 }  // namespace ezshare

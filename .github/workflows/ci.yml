@@ -26,4 +26,4 @@ jobs:
       - run: uvx --from platformio==6.2.0 pio test -e native
       # The build needs credentials only as compile-time strings; the example file stands in.
       - run: cp include/secrets.h.example include/secrets.h
-      - run: uvx --from platformio==6.2.0 pio run -e nonpro
+      - run: uvx --from platformio==6.2.0 pio run -e c6

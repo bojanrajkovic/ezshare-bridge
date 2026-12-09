@@ -5,12 +5,12 @@ card and makes it available on your home network.
 
 The ez Share card only runs its own access point: it can't join your Wi-Fi. Something has to
 join the card's network, download the files, and bring them back. This firmware does that on
-a FYSETC SD-WIFI (the non-Pro, ESP8266 model) with a microSD card in its slot:
+an ESP32-C6 with a microSD card:
 
 ```mermaid
 flowchart LR
     CPAP["CPAP<br/>writes DATALOG/"] -->|SD slot| Card["ez Share card<br/>AP 'ez Share', 192.168.4.1"]
-    Card -->|"Wi-Fi (bridge joins the card's AP)"| Bridge["ezshare-bridge<br/>ESP8266 + microSD"]
+    Card -->|"Wi-Fi (bridge joins the card's AP)"| Bridge["ezshare-bridge<br/>ESP32-C6 + microSD"]
     Bridge -->|"HTTP /files/ (your Wi-Fi)"| Puller["rclone copy<br/>on a server"]
     Bridge -->|"/metrics"| Prom["Prometheus"]
 ```
@@ -28,9 +28,11 @@ can't lose data because of it.
 
 ## Hardware
 
-- **FYSETC SD-WIFI (non-Pro)**: ESP-M2 module (ESP8285, 1 MB flash), microSD socket on SPI
-  (CS GPIO4, SCK 14, MISO 12, MOSI 13), CH340E USB serial. Leave its SD-card edge unplugged;
-  power it from USB.
+- **[Silocity Labs ESP32 MiniSD](https://github.com/SiloCityLabs/esp32-minisd)** with a
+  **Seeed XIAO ESP32-C6** on it. The MiniSD wires its microSD slot to the XIAO over SPI (CS GPIO2,
+  MOSI 21, SCK 22, MISO 23). Power it from USB.
+- **A 2.4 GHz antenna** on the XIAO's U.FL connector. At boot, the firmware sets the XIAO's RF
+  switch to the U.FL connector instead of the onboard antenna (GPIO3 LOW, GPIO14 HIGH).
 - **A microSD card**, FAT32. The bridge keeps a full copy of what it downloads. A night of
   ResMed data is a few MB, so any size works.
 - **An ez Share Wi-Fi SD card** in the CPAP. The bridge is tested against card firmware
@@ -40,7 +42,7 @@ The card may need a `DCIM/100CANON/` folder holding one `.JPG` before its web se
 downloads. This isn't confirmed yet; if every run ends in `probe_failed`, add them from a
 computer.
 
-The ESP8266 has one radio, so it can be on only one network at a time. While a sync runs
+The ESP32-C6 has one Wi-Fi radio, so it can be on only one network at a time. While a sync runs
 (seconds to a few minutes), the bridge is unreachable from your network.
 
 ## Set up
@@ -73,7 +75,7 @@ EZB_BRIDGE_ITEM = "item-id"
 
 ### 2. First install
 
-Set the board's switch to `USB2UART`, plug it in, and run:
+Plug the XIAO in over USB-C and run:
 
 ```bash
 mise run flash
@@ -117,7 +119,7 @@ The layout matches the SD card's: `STR.edf`, `Identification.*`, `SETTINGS/`, `D
 
 ## The LED
 
-The board's ESP-side LED (LD2, on GPIO2) shows what the bridge is doing:
+The XIAO's user LED (GPIO15) shows what the bridge is doing:
 
 | Pattern | Meaning |
 |---|---|
@@ -182,7 +184,7 @@ survives restarts (`/.bridge/runs`), so one run's lines can be read together.
 | `download_stalled` | `path`, `bytes` (in `<name>.part` so far), `total`, `cause` (`sd_short_write`, `timeout` or `closed`), and on a short write `chunk` and `written`; the bridge resumes from there |
 | `download_restarted` | `path`, `status`: a resume got something other than 206, so the file starts over |
 | `download_failed` | `path`, `status` |
-| `sd_error` | `op`, `path`, and for a failed rename `sd_error_code`, SdFat's code for the card's last error |
+| `sd_error` | `op`, `path`, and, for a failed rename, `errno` |
 | `night_restaged` | `path`: a finished night had a failed copy, so it's staged again and the next run searches it whole |
 
 `ts` is empty until NTP answers; `up` (seconds since boot) orders lines regardless. `level` is
