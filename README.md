@@ -92,6 +92,12 @@ also answers to `<hostname>.local` over mDNS.
 mise run ota <ip-or-hostname.local>
 ```
 
+A new image confirms itself once it has joined your network and run for a minute. Syncs wait
+until then. If the bridge restarts before the image confirms itself, for any reason, the
+bootloader boots the previous image, which logs `image_rejected` once. The new image restarts
+the bridge itself if it hasn't confirmed within five minutes. If your network was down or the
+power went out during those five minutes, run the update again.
+
 ## Pulling the files
 
 `/files/` also answers WebDAV `PROPFIND`, read-only, so rclone's `webdav` backend gets every
@@ -177,6 +183,9 @@ survives restarts (`/.bridge/runs`), so one run's lines can be read together.
 | Event | Fields |
 |---|---|
 | `boot` | `version`, `reset_reason`, `ip`, `sd_ok`, `lookback_days` |
+| `image_confirmed` | `version`: the new image confirmed itself after a minute, so the bootloader keeps it |
+| `confirm_failed` | `error`: the new image couldn't confirm itself, so the bridge restarts into the previous image at the five-minute deadline |
+| `image_rejected` | `version`: the image that the bootloader rejected |
 | `copied` | `path`, `bytes`, `ms` (from the first request to the rename) |
 | `sync` | `result`, `files`, `bytes`, `pending`, `probes`, `folders` (night folders found on the card), `seconds`, `ezshare_rssi` (the card's signal when the run joined it), `home_rssi` (the home network's, after rejoining), `lookback_days` |
 | `join_failed` | `ssid`, `wifi_status` |
