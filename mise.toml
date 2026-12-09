@@ -36,6 +36,32 @@ password="$(sed -n 's/^#define OTA_PASSWORD "\(.*\)"$/\1/p' include/secrets.h)"
 curl -fsS -m 10 --digest -X POST -u "bridge:${password}" "http://${usage_host}/restart"
 '''
 
+[tasks.coredump]
+description = "Fetch, decode, and erase the bridge's core dump: mise run coredump <ip or hostname>"
+usage = 'arg "<host>"'
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+password="$(sed -n 's/^#define OTA_PASSWORD "\(.*\)"$/\1/p' include/secrets.h)"
+mkdir -p .pio/coredumps
+dump=".pio/coredumps/${usage_host}-$(date +%Y%m%dT%H%M%S).bin"
+curl -fsS -m 30 --digest -u "bridge:${password}" -o "${dump}" "http://${usage_host}/coredump"
+echo "Saved ${dump}"
+# Decoding needs the firmware.elf from the build that crashed. The dump stores that file's SHA-256
+# as hex text, but esp-coredump doesn't check it. This grep looks for the first 8 hex digits of
+# the local file's hash in the dump.
+elf_sha="$(sha256sum .pio/build/c6/firmware.elf | cut -c1-8)"
+if ! grep -qaF "${elf_sha}" "${dump}"; then
+  echo "The dump doesn't match .pio/build/c6/firmware.elf, so it's still on ${usage_host}." >&2
+  exit 1
+fi
+uvx --from esp-coredump esp-coredump info_corefile -t raw -c "${dump}" \
+  -g "${HOME}/.platformio/packages/tool-riscv32-esp-elf-gdb/bin/riscv32-esp-elf-gdb" \
+  .pio/build/c6/firmware.elf
+curl -fsS -m 10 --digest -X DELETE -u "bridge:${password}" "http://${usage_host}/coredump"
+echo "Erased the dump on ${usage_host}"
+'''
+
 [tasks.monitor]
 description = "Serial console over USB"
 run = "uvx --from platformio==6.2.0 pio device monitor -e c6"

@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "config.h"
+#include "coredump.h"
 #include "ezshare.h"
 #include "firmware.h"
 #include "led.h"
@@ -104,6 +105,7 @@ void setup() {
               text("ip", WiFi.localIP().toString()), num("sd_ok", metrics.sdOk ? 1 : 0),
               num("lookback_days", LOOKBACK_DAYS)});
     logRejectedImage();
+    logCrash();
 
     ArduinoOTA.setHostname(BRIDGE_HOSTNAME);
     ArduinoOTA.setPassword(OTA_PASSWORD);
