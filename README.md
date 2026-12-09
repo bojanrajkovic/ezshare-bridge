@@ -51,13 +51,9 @@ You need [mise](https://mise.jdx.dev/), which installs `uv` and runs PlatformIO 
 
 ### 1. Credentials
 
-Either copy the example and fill it in:
-
-```bash
-cp include/secrets.h.example include/secrets.h
-```
-
-or write it from 1Password with `mise run secrets`. That needs two items:
+The bridge reads its credentials and hostname from its NVS partition, a key-value area in flash
+that OTA updates leave alone. `mise run settings` writes
+them there over USB from two 1Password items:
 
 - one with fields labelled `wifi_network` and `wifi_password` for your network;
 - one with fields labelled `ezshare_ssid`, `ezshare_password` (the card's defaults are
@@ -79,10 +75,20 @@ Plug the XIAO in over USB-C and run:
 
 ```bash
 mise run flash
+mise run settings  # resets the bridge when it's done
 mise run monitor   # prints the IP address it gets
 ```
 
-The bridge sends its hostname (`ezshare-bridge` unless you set `BRIDGE_HOSTNAME`) with every
+Until it has its settings, the bridge logs `settings_missing` with the missing keys, blinks the
+failure pattern, and stays off the network. `mise run settings` also writes the OTA password
+to `.ota-password` (gitignored), where the `ota`, `restart` and `coredump` tasks read it.
+
+To change a credential later, update 1Password and run `mise run settings` again over USB. The
+command resets the bridge when it finishes. A reset rolls back an OTA update that hasn't
+confirmed itself yet, so don't run the command during an update. For a second board, pass `--hostname <name>` every time
+you run it; without the flag, the script writes the hostname from the 1Password item.
+
+The bridge sends its hostname (`ezshare-bridge` unless the 1Password item sets `hostname`) with every
 DHCP request, so you can find it in your router's client list and reserve its address. It
 also answers to `<hostname>.local` over mDNS.
 
@@ -130,13 +136,13 @@ The XIAO's user LED (GPIO15) shows what the bridge is doing:
 | Pattern | Meaning |
 |---|---|
 | A short blink every second | Syncing. The bridge is on the card's network and won't answer on yours. |
-| A double blink every 2 seconds | The last run failed. It stops after 5 minutes; check the logs or `/metrics` for why. |
+| A double blink every 2 seconds | The last run failed, or the bridge has no settings. It stops after 5 minutes; check the logs or `/metrics` for why. |
 | Off | Idle, and the last run succeeded or ran out of time and will carry on next run. |
 
 ## Restarting
 
 `mise run restart <host>` restarts the bridge, which starts a sync right away. It sends
-`POST /restart` with Digest auth, the user `bridge` and the OTA password from `include/secrets.h`. A
+`POST /restart` with Digest auth, the user `bridge` and the OTA password from `.ota-password`. A
 restart doesn't power-cycle the ez Share card; only the CPAP can do that.
 
 ## Crashes
@@ -215,6 +221,7 @@ survives restarts (`/.bridge/runs`), so one run's lines can be read together.
 | Event | Fields |
 |---|---|
 | `boot` | `version`, `reset_reason`, `ip`, `sd_ok`, `lookback_days` |
+| `settings_missing` | `keys`: required settings the NVS partition lacks. Run `mise run settings`. |
 | `image_confirmed` | `version`: the new image confirmed itself after a minute, so the bootloader keeps it |
 | `confirm_failed` | `error`: the new image couldn't confirm itself, so the bridge restarts into the previous image at the five-minute deadline |
 | `image_rejected` | `version`: the image that the bootloader rejected |
@@ -237,7 +244,7 @@ one of `debug`, `info`, `warn`, `error`, `fatal`.
 
 ### Shipping to syslog
 
-Set `SYSLOG_HOST` and the bridge sends each line as RFC 5424 syslog over UDP, whenever it's on
+Set `syslog_host` in the bridge's 1Password item, and the bridge sends each line as RFC 5424 syslog over UDP, whenever it's on
 your network: right after each sync, and every 10 seconds otherwise. The file is the buffer.
 Lines logged while the bridge is on the card's network wait there and go out when it's back.
 
@@ -246,23 +253,22 @@ Lines logged while the bridge is on the card's network wait there and go out whe
 ```
 
 The priority is facility local0 plus the line's `level`. The timestamp is the line's `ts`, or
-`-` before NTP answers. The hostname is `BRIDGE_HOSTNAME`, the app name `ezshare-bridge`, and the
-message the JSON line itself. A line can reach the receiver minutes after it was logged, so use
+`-` before NTP answers. The syslog hostname is the bridge's `hostname` setting, the app name is `ezshare-bridge`, and
+the message is the JSON line itself. A line can reach the receiver minutes after it was logged, so use
 the syslog timestamp rather than the time it arrived.
 
 UDP has no acknowledgement: a datagram lost on the network is gone from the receiver, but stays
 in the file. The file rotates to `log.1.txt` at 256 KB once every line has been sent, or at 1 MB
-regardless if nothing is sending (`SYSLOG_HOST` empty).
+regardless if nothing is sending (no `syslog_host`).
 
 ## Configuration
 
-Everything besides credentials has a default in `include/config.h`. Override any of them in
-`include/secrets.h`:
+The build options below have defaults in `include/config.h`. Override one with a `-D` build flag in
+`platformio.ini`, for example `-DLOOKBACK_DAYS=14`:
 
-| Setting | Default | |
+| Option | Default | |
 |---|---|---|
-| `BRIDGE_HOSTNAME` | `ezshare-bridge` | DHCP and mDNS name, and the syslog hostname |
-| `SYSLOG_HOST`, `SYSLOG_PORT` | empty, `514` | Where to send log lines over UDP. Empty turns shipping off. |
+| `SYSLOG_PORT` | `514` | The syslog receiver's UDP port |
 | `TZ_STRING` | `EST5EDT,M3.2.0,M11.1.0` | POSIX time zone of the CPAP's clock |
 | `NTP_SERVER` | `pool.ntp.org` | |
 | `SYNC_INTERVAL_MINUTES` | `60` | |
@@ -382,9 +388,9 @@ card. `src/` is the firmware: `sync.cpp` (network switching, probes, downloads),
 (`/files/` and `/metrics`) and `main.cpp` (setup and scheduling).
 
 Builds are reproducible: a clean checkout of a commit builds to the same `firmware.elf` in any
-directory, as long as `include/secrets.h` contains the same values. `scripts/version.py` sets the build time to the
-commit's time and takes local paths out of the ELF. A build from a tree with uncommitted changes
-isn't reproducible, and its version ends in `-dirty`.
+directory. `scripts/version.py` sets the build time to the commit's time and takes local paths
+out of the ELF. A build from a tree with uncommitted changes isn't reproducible, and its version
+ends in `-dirty`.
 
 ## License
 

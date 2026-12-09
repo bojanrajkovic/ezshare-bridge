@@ -14,6 +14,7 @@
 #include "ezshare.h"
 #include "log.h"
 #include "sd.h"
+#include "settings.h"
 
 namespace {
 
@@ -506,8 +507,8 @@ SyncResult runSync() {
 
     if (!metrics.sdOk) {
         run.fail(SyncResult::SdError);
-    } else if (!connectWifi(EZSHARE_SSID, EZSHARE_PASSWORD, JOIN_TIMEOUT_SECONDS * 1000UL)) {
-        logEvent("error", "join_failed", {text("ssid", EZSHARE_SSID), num("wifi_status", WiFi.status())});
+    } else if (!connectWifi(settings().ezshareSsid.c_str(), settings().ezsharePassword.c_str(), JOIN_TIMEOUT_SECONDS * 1000UL)) {
+        logEvent("error", "join_failed", {text("ssid", settings().ezshareSsid), num("wifi_status", WiFi.status())});
         run.fail(SyncResult::JoinFailed);
     } else {
         metrics.ezshareRssi = WiFi.RSSI();
@@ -518,7 +519,7 @@ SyncResult runSync() {
     }
 
     // Autoreconnect keeps retrying the home network if this attempt times out.
-    connectWifi(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, JOIN_TIMEOUT_SECONDS * 1000UL);
+    connectWifi(settings().homeSsid.c_str(), settings().homePassword.c_str(), JOIN_TIMEOUT_SECONDS * 1000UL);
 
     metrics.runs[static_cast<int>(run.result)]++;
     metrics.pendingFiles = run.pending;

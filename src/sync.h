@@ -2,7 +2,7 @@
 
 #include "state.h"
 
-// Joins `ssid`, sending BRIDGE_HOSTNAME with the DHCP request. Returns false after
+// Joins `ssid`, sending the hostname setting with the DHCP request. Returns false after
 // `timeoutMs` without a connection.
 bool connectWifi(const char* ssid, const char* password, uint32_t timeoutMs);
 

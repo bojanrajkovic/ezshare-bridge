@@ -1,3 +1,5 @@
 .pio/
-include/secrets.h
 mise.local.toml
+.ota-password
+# include/secrets.h held the credentials before they moved to NVS. Old clones may still have the file.
+include/secrets.h

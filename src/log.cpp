@@ -10,6 +10,7 @@
 
 #include "config.h"
 #include "ezshare.h"
+#include "settings.h"
 #include "state.h"
 
 namespace {
@@ -157,9 +158,9 @@ bool gatewayResolved() {
 }
 
 void shipLogs() {
-    if (strlen(SYSLOG_HOST) == 0 || !metrics.sdOk || WiFi.status() != WL_CONNECTED) return;
+    if (settings().syslogHost.isEmpty() || !metrics.sdOk || WiFi.status() != WL_CONNECTED) return;
     static IPAddress target;
-    if (target == IPAddress() && !WiFi.hostByName(SYSLOG_HOST, target)) return;
+    if (target == IPAddress() && !WiFi.hostByName(settings().syslogHost.c_str(), target)) return;
     if (!gatewayResolved()) return;  // the lines wait for the next call
 
     fs::File f = SD.open(kLogPath, "r");
@@ -183,7 +184,7 @@ void shipLogs() {
         const String ts = field(line, "ts");
         udp.beginPacket(target, SYSLOG_PORT);
         udp.printf("<%d>1 %s %s ezshare-bridge - - - ", priority(field(line, "level")), ts.isEmpty() ? "-" : ts.c_str(),
-                   BRIDGE_HOSTNAME);
+                   settings().hostname.c_str());
         udp.print(line);
         // The stack refuses packets when its buffers are full; resend this line on the next call.
         if (!udp.endPacket()) break;

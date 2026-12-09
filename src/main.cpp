@@ -14,6 +14,7 @@
 #include "led.h"
 #include "log.h"
 #include "sd.h"
+#include "settings.h"
 #include "state.h"
 #include "sync.h"
 #include "web.h"
@@ -29,7 +30,7 @@ constexpr uint32_t kShipIntervalMs = 10000;
 
 void startMdns() {
     MDNS.end();
-    if (MDNS.begin(BRIDGE_HOSTNAME)) {
+    if (MDNS.begin(settings().hostname.c_str())) {
         MDNS.addService("http", "tcp", 80);
         MDNS.enableArduino(3232, true);
     }
@@ -86,15 +87,25 @@ void setup() {
     useExternalAntenna();
     metrics.sdOk = mountSd();
     if (!metrics.sdOk) Serial.println("microSD did not mount");
+    if (!loadSettings()) {
+        // The bridge can't join a network without its settings, so it waits here until `mise run
+        // settings` writes them and resets the board. The failure pattern stops after 5 minutes,
+        // so the loop sets it again every minute.
+        for (;;) {
+            setLed(LedPattern::Failed);
+            Serial.println("no settings: run `mise run settings`");
+            delay(60000);
+        }
+    }
 
-    WiFi.persistent(false);  // credentials are compiled in; don't wear the flash rewriting them
-    WiFi.setHostname(BRIDGE_HOSTNAME);  // the core sends it in DHCP requests once mode() starts the station
+    WiFi.persistent(false);  // the settings already store the credentials, so stop the Wi-Fi core from writing its own copy
+    WiFi.setHostname(settings().hostname.c_str());  // the core sends it in DHCP requests once mode() starts the station
     WiFi.mode(WIFI_STA);
     // Modem sleep turns the radio off between beacons. On a weak link it drops and delays enough
     // packets to cut file downloads short, and the bridge runs on USB power anyway.
     WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
-    while (!connectWifi(HOME_WIFI_SSID, HOME_WIFI_PASSWORD, JOIN_TIMEOUT_SECONDS * 1000UL)) {
+    while (!connectWifi(settings().homeSsid.c_str(), settings().homePassword.c_str(), JOIN_TIMEOUT_SECONDS * 1000UL)) {
         Serial.println("home network: retrying");
     }
     configTzTime(TZ_STRING, NTP_SERVER);
@@ -107,8 +118,8 @@ void setup() {
     logRejectedImage();
     logCrash();
 
-    ArduinoOTA.setHostname(BRIDGE_HOSTNAME);
-    ArduinoOTA.setPassword(OTA_PASSWORD);
+    ArduinoOTA.setHostname(settings().hostname.c_str());
+    ArduinoOTA.setPassword(settings().otaPassword.c_str());
     ArduinoOTA.setMdnsEnabled(false);  // startMdns() announces the OTA service
     ArduinoOTA.begin();
     startMdns();
