@@ -14,26 +14,12 @@ run = "uvx --from platformio==6.2.0 pio run -e c6"
 
 [tasks.flash]
 description = "First install over USB"
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-uvx --from platformio==6.2.0 pio run -e c6
-scripts/publish-elf.sh c6
-# nobuild installs the image that was just published, even if the tree changed meanwhile.
-uvx --from platformio==6.2.0 pio run -e c6 -t nobuild -t upload
-'''
+run = "scripts/install.sh c6"
 
 [tasks.ota]
 description = "Install over Wi-Fi: mise run ota <ip or hostname.local>"
 usage = 'arg "<host>"'
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-password="$(cat .ota-password)"
-uvx --from platformio==6.2.0 pio run -e c6-ota
-scripts/publish-elf.sh c6-ota
-EZB_OTA_PASSWORD="${password}" uvx --from platformio==6.2.0 pio run -e c6-ota -t nobuild -t upload --upload-port "${usage_host}"
-'''
+run = 'scripts/install.sh c6-ota "${usage_host}"'
 
 [tasks.restart]
 description = "Restart the bridge, which starts a sync: mise run restart <ip or hostname>"

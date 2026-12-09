@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Uploads a PlatformIO environment's firmware.elf to the package store under its build ID, so
 # `mise run coredump` can decode a crash from any installed build. The build ID is the first 9
-# hex digits of the ELF's SHA-256. The flash and ota tasks run `scripts/publish-elf.sh <c6 or
-# c6-ota>` before they install. Each environment builds its own ELF.
+# hex digits of the ELF's SHA-256. scripts/install.sh runs `scripts/publish-elf.sh <c6 or
+# c6-ota>` before it installs the firmware. The script takes the environment name because each
+# environment builds its own ELF.
 #
 #   EZB_ELF_STORE        base URL for the ELFs, for example
 #                        https://packages.example/raw/ezshare-bridge/elf.
