@@ -8,6 +8,7 @@
 #include "config.h"
 #include "coredump.h"
 #include "ezshare.h"
+#include "firmware.h"
 #include "log.h"
 #include "sd.h"
 #include "settings.h"
@@ -203,8 +204,8 @@ void handleMetrics() {
     out += "ezshare_bridge_uptime_seconds " + String(millis() / 1000) + "\n";
     metric(out, "ezshare_bridge_free_heap_bytes", "gauge", "Free heap.");
     out += "ezshare_bridge_free_heap_bytes " + String(ESP.getFreeHeap()) + "\n";
-    metric(out, "ezshare_bridge_build_info", "gauge", "Firmware version.");
-    out += "ezshare_bridge_build_info{version=\"" BRIDGE_VERSION "\"} 1\n";
+    metric(out, "ezshare_bridge_build_info", "gauge", "Firmware version and build ID.");
+    out += "ezshare_bridge_build_info{version=\"" BRIDGE_VERSION "\",build_id=\"" + buildId() + "\"} 1\n";
 
     server.send(200, "text/plain; version=0.0.4", out);
 }

@@ -161,20 +161,33 @@ backtrace and registers, and then erases the dump. It sends `GET /coredump` and
 `DELETE /coredump`. Both use the Digest login that `/restart` uses, because the dump contains
 every task's stack, which can include Wi-Fi keys.
 
-Decoding needs `firmware.elf` from the build that crashed. The `elf_sha256` field of the
-`crashed` event is the start of that file's SHA-256. Before decoding, `mise run coredump`
-compares the hash in the dump with the SHA-256 of `.pio/build/c6/firmware.elf`. If the hashes
-differ, it stops and leaves the dump on the bridge.
+Decoding needs `firmware.elf` from the build that crashed. Each build has a build ID, the first
+9 hex digits of its ELF's SHA-256. The bridge reports it in the `boot` and `crashed` events and
+in `ezshare_bridge_build_info`, and the dump records it too. esp-coredump rejects an ELF from
+another build, and `mise run coredump` then exits and leaves the dump on the bridge.
 
-To find the version that crashed, read `version` from the last `boot` event before the crash.
-If a new image crashed and the bootloader rolled back, read it from the `image_rejected` event
-instead. Check out that version, build it, and decode the saved dump:
+### Keeping every build's ELF
 
-```bash
-uvx --from esp-coredump esp-coredump info_corefile -t raw -c .pio/coredumps/<file>.bin \
-  -g ~/.platformio/packages/tool-riscv32-esp-elf-gdb/bin/riscv32-esp-elf-gdb \
-  .pio/build/c6/firmware.elf
+With a package store set, `mise run coredump` can decode a crash from any build you've
+installed. Before each install, `mise run flash` and `mise run ota` upload the ELF to
+`<store>/<build ID>/firmware.elf` and stop the install if the upload fails. `mise run coredump`
+looks for the dump's build ID among your local builds first, then in the store.
+
+The store has to accept a `PUT` with Basic auth and reject a second upload of different bytes
+to the same path. A
+[NORA](https://getnora.dev) server's `/raw/` path works. Set the store in `mise.local.toml`:
+
+```toml
+[env]
+EZB_ELF_STORE = "https://packages.example/raw/ezshare-bridge/elf"
+EZB_STORE_USER = "publisher"
+EZB_STORE_PASSWORD = "op://vault/item/password"  # a 1Password reference
+EZB_OP = "op"  # the command that reads it
 ```
+
+`flash` and `ota` build in separate directories, so the same commit gets a different build ID
+from each. Each task publishes its own ELF. A clean build is reproducible, so you can rebuild a
+lost ELF by checking out its commit and running the same task. A build from a tree with uncommitted changes can't be rebuilt.
 
 ## Metrics
 
@@ -191,7 +204,7 @@ uvx --from esp-coredump esp-coredump info_corefile -t raw -c .pio/coredumps/<fil
 | `ezshare_bridge_sd_ok`, `ezshare_bridge_sd_free_bytes` | The bridge's microSD. Free space takes a full scan of the card's FAT, so it's measured after each sync and missing until the first one. |
 | `ezshare_bridge_wifi_rssi_dbm{network}` | Signal on your network (`home`) and the card's (`ezshare`, as of the last run) |
 | `ezshare_bridge_coredump_present` | 1 while flash holds a core dump |
-| `ezshare_bridge_uptime_seconds`, `ezshare_bridge_free_heap_bytes`, `ezshare_bridge_build_info{version}` | Device health |
+| `ezshare_bridge_uptime_seconds`, `ezshare_bridge_free_heap_bytes`, `ezshare_bridge_build_info{version,build_id}` | Device health |
 
 A run reports the first failure it hit:
 
@@ -220,12 +233,12 @@ survives restarts (`/.bridge/runs`), so one run's lines can be read together.
 
 | Event | Fields |
 |---|---|
-| `boot` | `version`, `reset_reason`, `ip`, `sd_ok`, `lookback_days` |
+| `boot` | `version`, `build_id`, `reset_reason`, `ip`, `sd_ok`, `lookback_days` |
 | `settings_missing` | `keys`: required settings the NVS partition lacks. Run `mise run settings`. |
 | `image_confirmed` | `version`: the new image confirmed itself after a minute, so the bootloader keeps it |
 | `confirm_failed` | `error`: the new image couldn't confirm itself, so the bridge restarts into the previous image at the five-minute deadline |
 | `image_rejected` | `version`: the image that the bootloader rejected |
-| `crashed` | `task`, `pc` (the program counter), `ra` (the return address), `mcause` and `mtval` (the RISC-V trap cause and value), `elf_sha256` (the first 9 hex digits of the crashed build's `firmware.elf` SHA-256): logged at the first boot after a panic, a task watchdog reset, or an interrupt watchdog reset. When the bridge can't read the dump, the event has only `error`. |
+| `crashed` | `task`, `pc` (the program counter), `ra` (the return address), `mcause` and `mtval` (the RISC-V trap cause and value), `build_id` (the crashed build's ID, see "Crashes"): logged at the first boot after a panic, a task watchdog reset, or an interrupt watchdog reset. When the bridge can't read the dump, the event has only `error`. |
 | `coredump_erased` | none: `DELETE /coredump` erased the dump |
 | `copied` | `path`, `bytes`, `ms` (from the first request to the rename) |
 | `sync` | `result`, `files`, `bytes`, `pending`, `probes`, `folders` (night folders found on the card), `seconds`, `ezshare_rssi` (the card's signal when the run joined it), `home_rssi` (the home network's, after rejoining), `lookback_days` |

@@ -112,7 +112,7 @@ void setup() {
     // Give NTP a moment so the boot line carries a real timestamp; "up" orders it regardless.
     for (int i = 0; i < 50 && time(nullptr) < 1700000000; ++i) delay(100);
     logEvent("info", "boot",
-             {text("version", BRIDGE_VERSION), text("reset_reason", resetReason()),
+             {text("version", BRIDGE_VERSION), text("build_id", buildId()), text("reset_reason", resetReason()),
               text("ip", WiFi.localIP().toString()), num("sd_ok", metrics.sdOk ? 1 : 0),
               num("lookback_days", LOOKBACK_DAYS)});
     logRejectedImage();

@@ -2,6 +2,7 @@
 
 #include <Preferences.h>
 #include <Ticker.h>
+#include <esp_app_desc.h>
 #include <esp_ota_ops.h>
 
 #include "config.h"
@@ -88,3 +89,11 @@ void confirmFirmwareWhenSettled() {
 }
 
 bool firmwareConfirmed() { return state == ImageState::Confirmed; }
+
+String buildId() {
+    // 9 hex digits and a NUL. ESP-IDF's prebuilt libraries set CONFIG_APP_RETRIEVE_LEN_ELF_SHA
+    // to 9.
+    char id[10];
+    esp_app_get_elf_sha256(id, sizeof(id));
+    return String(id);
+}
