@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <optional>
 #include <string>
@@ -153,5 +154,9 @@ std::string jsonEscape(std::string_view s);
 // Whether `hour` falls in [startHour, endHour). A window with startHour > endHour wraps
 // past midnight. startHour == endHour means the window is always open.
 bool inWindow(int hour, int startHour, int endHour);
+
+// Converts a FAT directory entry's packed date and time to local calendar fields. It sets
+// tm_isdst to -1, so mktime() decides whether daylight saving applies.
+std::tm fatTime(uint16_t date, uint16_t time);
 
 }  // namespace ezshare

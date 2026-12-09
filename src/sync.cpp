@@ -1,8 +1,8 @@
 #include "sync.h"
 
-#include <ESP8266HTTPClient.h>
-#include <ESP8266WiFi.h>
-#include <SDFS.h>
+#include <HTTPClient.h>
+#include <SD.h>
+#include <WiFi.h>
 #include <time.h>
 
 #include <algorithm>
@@ -13,6 +13,7 @@
 #include "config.h"
 #include "ezshare.h"
 #include "log.h"
+#include "sd.h"
 
 namespace {
 
@@ -56,21 +57,6 @@ struct ProbeReply {
     ProbeStatus status;
     Signature signature;  // set on a hit
 };
-
-// The SdFat object behind SDFS, for what SDFS doesn't expose: 64-bit sizes and the card's error
-// code. It's protected, twice; naming each accessor through a derived class makes it reachable
-// with a member pointer, which is legal on the base object.
-struct FsAccess : fs::FS {
-    using fs::FS::getImpl;
-};
-struct SdfsAccess : sdfs::SDFSImpl {
-    using sdfs::SDFSImpl::getFs;
-};
-
-SdFat* sdFat() {
-    auto* impl = static_cast<sdfs::SDFSImpl*>((SDFS.*(&FsAccess::getImpl))().get());
-    return (impl->*(&SdfsAccess::getFs))();
-}
 
 String downloadUrl(const Folder& folder, const std::string& fname) {
     // fname goes in unencoded: the card hangs on %3F, and names and patterns hold no other
@@ -152,7 +138,7 @@ ProbeStatus probeExists(const Folder& folder, const std::string& pattern, Run& r
 
 // The signature of the bridge's copy, computed the same way the card's is.
 std::optional<Signature> localSignature(const Folder& folder, const std::string& name) {
-    fs::File f = SDFS.open(folder.local + "/" + name.c_str(), "r");
+    fs::File f = SD.open(folder.local + "/" + name.c_str(), "r");
     if (!f) return std::nullopt;
     Signature s{f.size(), ""};
     if (ezshare::keepsSignatureBytes(name)) {
@@ -213,7 +199,7 @@ bool download(const Folder& folder, const std::string& name, uint64_t total, Run
     int code = -1;
     bool fromStart = true;
     for (int attempt = 0; attempt < kDownloadAttempts; ++attempt) {
-        fs::File part = SDFS.open(partPath, fromStart ? "w" : "a");
+        fs::File part = SD.open(partPath, fromStart ? "w" : "a");
         fromStart = false;
         if (!part) {
             logEvent("error", "sd_error", {text("op", "write"), text("path", partPath)});
@@ -234,6 +220,8 @@ bool download(const Folder& folder, const std::string& name, uint64_t total, Run
             code = http.GET();
         }
         const CopyResult copied = code == expected ? copyBody(http, part) : CopyResult{};
+        // size() returns the size in the FAT directory entry, which counts only flushed writes.
+        part.flush();
         const size_t got = part.size();
         part.close();
         http.end();
@@ -248,17 +236,16 @@ bool download(const Folder& folder, const std::string& name, uint64_t total, Run
         if (got == total) {
             // FAT can't rename over an existing file. The puller keeps the previous copy meanwhile.
             // The rename has failed now and then right after a large download, so it gets a
-            // second try before the error is logged with the card's own error code.
-            SDFS.remove(path);
-            bool renamed = SDFS.rename(partPath, path);
+            // second try before the bridge logs the error with errno.
+            SD.remove(path);
+            bool renamed = SD.rename(partPath, path);
             if (!renamed) {
                 delay(200);
-                SDFS.remove(path);
-                renamed = SDFS.rename(partPath, path);
+                SD.remove(path);
+                renamed = SD.rename(partPath, path);
             }
             if (!renamed) {
-                logEvent("error", "sd_error", {text("op", "rename"), text("path", path),
-                                               num("sd_error_code", sdFat()->sdErrorCode())});
+                logEvent("error", "sd_error", {text("op", "rename"), text("path", path), num("errno", errno)});
                 run.pending++;
                 run.fail(SyncResult::SdError);
                 return false;
@@ -276,7 +263,7 @@ bool download(const Folder& folder, const std::string& name, uint64_t total, Run
         if (got > total) break;
     }
     logEvent("error", "download_failed", {text("path", path), num("status", code)});
-    SDFS.remove(partPath);
+    SD.remove(partPath);
     run.pending++;
     run.fail(SyncResult::DownloadFailed);
     return false;
@@ -316,10 +303,13 @@ void syncRoot(Run& run) {
 // The names of the files in a folder on the microSD.
 std::vector<std::string> localNames(const String& path) {
     std::vector<std::string> names;
-    fs::Dir dir = SDFS.openDir(path);
-    while (dir.next()) {
-        if (dir.isFile()) names.emplace_back(dir.fileName().c_str());
+    fs::File dir = SD.open(path.isEmpty() ? "/" : path);
+    if (!dir) return names;
+    bool isDir = false;
+    for (String entry = dir.getNextFileName(&isDir); !entry.isEmpty(); entry = dir.getNextFileName(&isDir)) {
+        if (!isDir) names.emplace_back(entry.substring(entry.lastIndexOf('/') + 1).c_str());
     }
+    dir.close();
     return names;
 }
 
@@ -340,7 +330,7 @@ void syncSettings(Run& run) {
     const std::string today = ezshare::folderName(localToday());
     std::vector<std::string> stems = ezshare::settingsStems(localNames(settings.local));
     String listedOn;
-    if (fs::File f = SDFS.open(kSettingsListedPath, "r")) {
+    if (fs::File f = SD.open(kSettingsListedPath, "r")) {
         listedOn = f.readStringUntil('\n');
         f.close();
     }
@@ -350,7 +340,7 @@ void syncSettings(Run& run) {
         const auto exists = [&](const std::string& p) { return probeExists(settings, p, run); };
         if (!ezshare::expand("", std::vector<std::string_view>(3, ezshare::kLetters), exists, stems)) return;
     }
-    SDFS.mkdir(settings.local);
+    SD.mkdir(settings.local);
     const uint32_t failuresBefore = run.failures;
     for (const auto& stem : stems) {
         if (run.stopForTime()) return;
@@ -358,7 +348,7 @@ void syncSettings(Run& run) {
         syncFile(settings, stem + ".log", run);
     }
     if (search && run.failures == failuresBefore) {
-        if (fs::File f = SDFS.open(kSettingsListedPath, "w")) {
+        if (fs::File f = SD.open(kSettingsListedPath, "w")) {
             f.print(today.c_str());
             f.close();
         }
@@ -371,7 +361,7 @@ void syncSettings(Run& run) {
 void syncNight(ezshare::Date night, Run& run) {
     const std::string name = ezshare::folderName(night);
     const String finalPath = String("/DATALOG/") + name.c_str();
-    const bool staged = !SDFS.exists(finalPath);
+    const bool staged = !SD.exists(finalPath);
     const Folder folder{String("..%5CDATALOG%5C") + name.c_str(),
                         staged ? String("/DATALOG/.") + name.c_str() : finalPath};
 
@@ -394,7 +384,7 @@ void syncNight(ezshare::Date night, Run& run) {
     const std::string nextDay = ezshare::folderName(ezshare::addDays(night, 1));
     if (!ezshare::expand(nextDay + "_", ezshare::timeAlphabets(true), exists, stamps, after)) return;
 
-    SDFS.mkdir(folder.local);
+    SD.mkdir(folder.local);
     for (const auto& stamp : stamps) {
         for (const char* type : kSessionTypes) {
             if (run.stopForTime()) return;
@@ -402,7 +392,7 @@ void syncNight(ezshare::Date night, Run& run) {
         }
     }
     const bool failed = run.failures != failuresBefore;
-    if (staged && !failed && !SDFS.rename(folder.local, finalPath)) {
+    if (staged && !failed && !SD.rename(folder.local, finalPath)) {
         logEvent("error", "sd_error", {text("op", "rename"), text("path", finalPath)});
         run.fail(SyncResult::SdError);
     }
@@ -411,7 +401,7 @@ void syncNight(ezshare::Date night, Run& run) {
     // puller already has its files and keeps them.
     if (!staged && failed) {
         const String stagedPath = String("/DATALOG/.") + name.c_str();
-        if (SDFS.rename(finalPath, stagedPath)) {
+        if (SD.rename(finalPath, stagedPath)) {
             logEvent("warn", "night_restaged", {text("path", finalPath)});
         } else {
             logEvent("error", "sd_error", {text("op", "rename"), text("path", finalPath)});
@@ -421,7 +411,7 @@ void syncNight(ezshare::Date night, Run& run) {
 
 // The first day the card has data for, from the start date in the bridge's copy of STR.edf.
 std::optional<ezshare::Date> cardStartDate() {
-    fs::File f = SDFS.open("/STR.edf", "r");
+    fs::File f = SD.open("/STR.edf", "r");
     if (!f) return std::nullopt;
     char buf[8];
     const size_t n = f.seek(168) ? f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf)) : 0;
@@ -435,12 +425,12 @@ constexpr const char* kRunCountPath = "/.bridge/runs";
 // Counts runs across restarts, so each run's log lines share a number no other run uses.
 uint32_t nextRunNumber() {
     uint32_t n = 0;
-    if (fs::File f = SDFS.open(kRunCountPath, "r")) {
+    if (fs::File f = SD.open(kRunCountPath, "r")) {
         n = f.readStringUntil('\n').toInt();
         f.close();
     }
     ++n;
-    if (fs::File f = SDFS.open(kRunCountPath, "w")) {
+    if (fs::File f = SD.open(kRunCountPath, "w")) {
         f.print(n);
         f.close();
     }
@@ -450,7 +440,7 @@ uint32_t nextRunNumber() {
 // The newest night older than the lookback window that a run has already checked, along with
 // every night before it.
 std::optional<ezshare::Date> backfilledThrough() {
-    fs::File f = SDFS.open(kBackfillPath, "r");
+    fs::File f = SD.open(kBackfillPath, "r");
     if (!f) return std::nullopt;
     const String s = f.readStringUntil('\n');
     f.close();
@@ -465,10 +455,10 @@ void syncDatalog(Run& run) {
     const ezshare::Date oldest = ezshare::backfillFloor(lookbackStart, cardStartDate(), backfilledThrough());
     const uint32_t failuresBefore = run.failures;
 
-    SDFS.mkdir("/DATALOG");
+    SD.mkdir("/DATALOG");
     for (ezshare::Date d = today; ezshare::daysBetween(oldest, d) >= 0; d = ezshare::addDays(d, -1)) {
         const std::string name = ezshare::folderName(d);
-        const bool exists = SDFS.exists(String("/DATALOG/") + name.c_str());
+        const bool exists = SD.exists(String("/DATALOG/") + name.c_str());
         if (!ezshare::shouldListDatalogFolder(name, today, LOOKBACK_DAYS, exists)) continue;
         if (run.stopForTime()) return;
         syncNight(d, run);
@@ -476,29 +466,29 @@ void syncDatalog(Run& run) {
 
     // Every older night was visited without a failure, so later runs needn't look again.
     if (run.failures == failuresBefore) {
-        if (fs::File f = SDFS.open(kBackfillPath, "w")) {
+        if (fs::File f = SD.open(kBackfillPath, "w")) {
             f.print(ezshare::folderName(ezshare::addDays(lookbackStart, -1)).c_str());
             f.close();
         }
     }
 }
 
-// SDFS's info64() multiplies cluster counts by the cluster size in 32 bits, so its sizes wrap on
-// a card over 4 GB. The volume's own counts don't.
 void updateSdFree() {
-    auto* vol = sdFat()->vol();
-    const int32_t freeClusters = vol->freeClusterCount();
-    if (freeClusters < 0) return;
-    metrics.sdFreeBytes = static_cast<uint64_t>(freeClusters) * vol->bytesPerCluster();
+    const std::optional<uint64_t> free = sdFreeBytes();
+    if (!free) return;
+    metrics.sdFreeBytes = *free;
     metrics.sdFreeMeasured = true;
 }
 
 }  // namespace
 
 bool connectWifi(const char* ssid, const char* password, uint32_t timeoutMs) {
+    // disconnect() returns before the station leaves the network, and begin() fails while the
+    // station is still connected.
     WiFi.disconnect();
-    WiFi.hostname(BRIDGE_HOSTNAME);  // the core can drop it across mode changes, so set it every time
-    WiFi.begin(ssid, password);
+    for (int i = 0; i < 50 && WiFi.status() == WL_CONNECTED; ++i) delay(20);
+    if (WiFi.status() == WL_CONNECTED) return false;
+    if (WiFi.begin(ssid, password) == WL_CONNECT_FAILED) return false;
     const uint32_t start = millis();
     while (WiFi.status() != WL_CONNECTED) {
         if (millis() - start > timeoutMs) return false;

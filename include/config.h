@@ -61,7 +61,6 @@
 #define JOIN_TIMEOUT_SECONDS 30
 #endif
 
-// FYSETC SD-WIFI (non-Pro): microSD on the hardware SPI bus (SCK 14, MISO 12, MOSI 13).
 // Syslog receiver for log lines (RFC 5424 over UDP). Empty turns shipping off.
 #ifndef SYSLOG_HOST
 #define SYSLOG_HOST ""
@@ -70,6 +69,17 @@
 #define SYSLOG_PORT 514
 #endif
 
-#ifndef SD_CS_PIN
-#define SD_CS_PIN 4
-#endif
+// The Silocity Labs ESP32 MiniSD connects its microSD slot to the XIAO ESP32-C6 over SPI. The
+// firmware ignores the slot's card-detect switch (GPIO16), because mounting an empty slot fails.
+constexpr int kSdCsPin = 2;
+constexpr int kSdMosiPin = 21;
+constexpr int kSdSckPin = 22;
+constexpr int kSdMisoPin = 23;
+
+// The XIAO's user LED, lit when the pin is LOW.
+constexpr int kLedPin = 15;
+
+// The XIAO ESP32-C6 picks its antenna with an RF switch: GPIO3 LOW powers the switch, and
+// GPIO14 HIGH selects the U.FL connector instead of the onboard ceramic antenna.
+constexpr int kRfSwitchPowerPin = 3;
+constexpr int kAntennaSelectPin = 14;

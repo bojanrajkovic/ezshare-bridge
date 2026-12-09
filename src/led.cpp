@@ -3,17 +3,21 @@
 #include <Arduino.h>
 #include <Ticker.h>
 
+#include <atomic>
+
+#include "config.h"
+
 namespace {
 
-constexpr uint8_t kLedPin = 2;
 constexpr uint32_t kTickMs = 100;
 constexpr uint8_t kTicksPerCycle = 20;
 
+// step() runs in the timer task, so the variables it shares with setLed() are atomic.
 Ticker ticker;
-volatile uint32_t litTicks = 0;  // bit n set: lit during tick n of each 2-second cycle
+std::atomic<uint32_t> litTicks{0};  // bit n set: lit during tick n of each 2-second cycle
 uint8_t tick = 0;
 constexpr uint32_t kFailedTicks = 5 * 60 * 1000 / kTickMs;  // the failure pattern shows for 5 minutes
-volatile uint32_t ticksLeft = 0;                            // 0: the pattern doesn't expire
+std::atomic<uint32_t> ticksLeft{0};                         // 0: the pattern doesn't expire
 
 void step() {
     if (ticksLeft != 0 && --ticksLeft == 0) litTicks = 0;

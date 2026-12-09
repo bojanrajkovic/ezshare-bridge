@@ -2,8 +2,6 @@
 
 [tools]
 "aqua:1password/cli" = "v2.42.0"  # the real op: `mise run secrets` signs in with your password
-# Linux only: the release's macOS build is a .dmg. On a Mac, install OpenSCAD.app or `brew install openscad`.
-"github:openscad/openscad" = { version = "2021.01", version_prefix = "openscad-", asset_pattern = "OpenSCAD-*-x86_64.AppImage", bin = "openscad", os = ["linux"] }
 uv = "0.13.13"
 
 [tasks.test]
@@ -12,11 +10,11 @@ run = "uvx --from platformio==6.2.0 pio test -e native"
 
 [tasks.build]
 description = "Build the firmware"
-run = "uvx --from platformio==6.2.0 pio run -e nonpro"
+run = "uvx --from platformio==6.2.0 pio run -e c6"
 
 [tasks.flash]
-description = "First install over USB (board switch on USB2UART)"
-run = "uvx --from platformio==6.2.0 pio run -e nonpro -t upload"
+description = "First install over USB"
+run = "uvx --from platformio==6.2.0 pio run -e c6 -t upload"
 
 [tasks.ota]
 description = "Install over Wi-Fi: mise run ota <ip or hostname.local>"
@@ -25,7 +23,7 @@ run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 EZB_OTA_PASSWORD="$(sed -n 's/^#define OTA_PASSWORD "\(.*\)"$/\1/p' include/secrets.h)" \
-  uvx --from platformio==6.2.0 pio run -e nonpro-ota -t upload --upload-port "${usage_host}"
+  uvx --from platformio==6.2.0 pio run -e c6-ota -t upload --upload-port "${usage_host}"
 '''
 
 [tasks.restart]
@@ -40,20 +38,7 @@ curl -fsS -m 10 --digest -X POST -u "bridge:${password}" "http://${usage_host}/r
 
 [tasks.monitor]
 description = "Serial console over USB"
-run = "uvx --from platformio==6.2.0 pio device monitor -e nonpro"
-
-[tasks.case]
-description = "Render the case to case/out/base.stl and lid.stl"
-# Runs the AppImage without FUSE, which containers and some distros lack.
-env = { APPIMAGE_EXTRACT_AND_RUN = "1" }
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-mkdir -p case/out
-for part in base lid; do
-  openscad -D "part=\"$part\"" -o "case/out/$part.stl" case/case.scad
-done
-'''
+run = "uvx --from platformio==6.2.0 pio device monitor -e c6"
 
 [tasks.secrets]
 description = "Write include/secrets.h from 1Password"
