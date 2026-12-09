@@ -9,6 +9,7 @@
 
 #include "config.h"
 #include "ezshare.h"
+#include "firmware.h"
 #include "led.h"
 #include "log.h"
 #include "sd.h"
@@ -65,7 +66,7 @@ void useExternalAntenna() {
 bool timeIsSet() { return time(nullptr) > 1700000000; }
 
 bool syncDue() {
-    if (!timeIsSet()) return false;
+    if (!timeIsSet() || !firmwareConfirmed()) return false;
     const time_t now = time(nullptr);
     tm local{};
     localtime_r(&now, &local);
@@ -78,6 +79,7 @@ bool syncDue() {
 void setup() {
     Serial.begin(115200);
     Serial.printf("\nezshare-bridge %s\n", BRIDGE_VERSION);
+    startFirmwareCheck();
     startLed();
 
     useExternalAntenna();
@@ -101,6 +103,7 @@ void setup() {
              {text("version", BRIDGE_VERSION), text("reset_reason", resetReason()),
               text("ip", WiFi.localIP().toString()), num("sd_ok", metrics.sdOk ? 1 : 0),
               num("lookback_days", LOOKBACK_DAYS)});
+    logRejectedImage();
 
     ArduinoOTA.setHostname(BRIDGE_HOSTNAME);
     ArduinoOTA.setPassword(OTA_PASSWORD);
@@ -113,6 +116,7 @@ void setup() {
 void loop() {
     handleWeb();
     ArduinoOTA.handle();
+    confirmFirmwareWhenSettled();
 
     if (millis() - lastShipMs >= kShipIntervalMs) {
         lastShipMs = millis();
