@@ -8,8 +8,9 @@
 #   EZB_BRIDGE_ITEM    item with fields labelled ezshare_ssid, ezshare_password, ota_password,
 #                      and optionally hostname and syslog_host
 #   EZB_HOSTNAME       optional; overrides the item's hostname, for a second board
+#   EZB_OP             optional; the 1Password command to run, such as op-gate; defaults to op
 #
-# Set the first three in mise.local.toml. Signs in with the real `op` first, so you type your
+# Set them in mise.local.toml. With the real `op`, the script signs in first, so you type your
 # password once per run. Writing the partition replaces everything in it. esptool then resets
 # the board, which rolls back an OTA update that hasn't confirmed itself yet. The bridge doesn't
 # log that rollback as image_rejected, because the rewrite erased the record it reads. Don't run
@@ -20,17 +21,18 @@ set -euo pipefail
 : "${EZB_WIFI_ITEM:?set EZB_WIFI_ITEM in mise.local.toml}"
 : "${EZB_BRIDGE_ITEM:?set EZB_BRIDGE_ITEM in mise.local.toml}"
 
-for tool in op jq uvx; do
+op="${EZB_OP:-op}"
+for tool in "$op" jq uvx; do
   command -v "$tool" >/dev/null || { echo "error: $tool not found" >&2; exit 1; }
 done
 
-if ! op whoami >/dev/null 2>&1; then
+if [[ "$op" == op ]] && ! op whoami >/dev/null 2>&1; then
   session="$(op signin)"
   eval "$session"
 fi
 
-wifi="$(op item get "$EZB_WIFI_ITEM" --vault "$EZB_OP_VAULT" --format json)"
-bridge="$(op item get "$EZB_BRIDGE_ITEM" --vault "$EZB_OP_VAULT" --format json)"
+wifi="$("$op" item get "$EZB_WIFI_ITEM" --vault "$EZB_OP_VAULT" --format json)"
+bridge="$("$op" item get "$EZB_BRIDGE_ITEM" --vault "$EZB_OP_VAULT" --format json)"
 
 # Prints the field's value. jq exits non-zero if the field is missing or empty.
 field() {

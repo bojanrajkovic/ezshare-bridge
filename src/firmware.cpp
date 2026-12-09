@@ -30,8 +30,11 @@ uint32_t loopStartMs = 0;
 
 String loadTrying() {
     Preferences prefs;
-    if (!prefs.begin(kNamespace, true)) return "";
-    const String version = prefs.getString(kTryingKey, "");
+    // `mise run settings` erases this namespace, and a read-only open of a missing namespace logs
+    // an error on every boot. A read-write open creates the namespace instead. getString() logs an
+    // error when the key is missing, so check isKey() first.
+    if (!prefs.begin(kNamespace, false)) return "";
+    const String version = prefs.isKey(kTryingKey) ? prefs.getString(kTryingKey) : String();
     prefs.end();
     return version;
 }
