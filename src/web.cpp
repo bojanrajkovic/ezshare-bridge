@@ -10,6 +10,7 @@
 #include "ezshare.h"
 #include "log.h"
 #include "sd.h"
+#include "settings.h"
 #include "state.h"
 
 namespace {
@@ -285,7 +286,7 @@ bool restartRequested = false;
 // restarting the bridge over and over. Each restart starts a sync. Digest auth sends a hash of the
 // password instead of the password.
 bool authorized() {
-    if (server.authenticate("bridge", OTA_PASSWORD)) return true;
+    if (server.authenticate("bridge", settings().otaPassword.c_str())) return true;
     server.requestAuthentication(DIGEST_AUTH);
     return false;
 }

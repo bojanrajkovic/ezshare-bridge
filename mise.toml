@@ -1,7 +1,7 @@
 # Your 1Password account, vault and item IDs go in mise.local.toml (gitignored). See README.md.
 
 [tools]
-"aqua:1password/cli" = "v2.42.0"  # the real op: `mise run secrets` signs in with your password
+"aqua:1password/cli" = "v2.42.0"  # the real op: `mise run settings` signs in with your password
 uv = "0.13.13"
 
 [tasks.test]
@@ -22,8 +22,8 @@ usage = 'arg "<host>"'
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-EZB_OTA_PASSWORD="$(sed -n 's/^#define OTA_PASSWORD "\(.*\)"$/\1/p' include/secrets.h)" \
-  uvx --from platformio==6.2.0 pio run -e c6-ota -t upload --upload-port "${usage_host}"
+password="$(cat .ota-password)"
+EZB_OTA_PASSWORD="${password}" uvx --from platformio==6.2.0 pio run -e c6-ota -t upload --upload-port "${usage_host}"
 '''
 
 [tasks.restart]
@@ -32,7 +32,7 @@ usage = 'arg "<host>"'
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-password="$(sed -n 's/^#define OTA_PASSWORD "\(.*\)"$/\1/p' include/secrets.h)"
+password="$(cat .ota-password)"
 curl -fsS -m 10 --digest -X POST -u "bridge:${password}" "http://${usage_host}/restart"
 '''
 
@@ -42,7 +42,7 @@ usage = 'arg "<host>"'
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-password="$(sed -n 's/^#define OTA_PASSWORD "\(.*\)"$/\1/p' include/secrets.h)"
+password="$(cat .ota-password)"
 mkdir -p .pio/coredumps
 dump=".pio/coredumps/${usage_host}-$(date +%Y%m%dT%H%M%S).bin"
 curl -fsS -m 30 --digest -u "bridge:${password}" -o "${dump}" "http://${usage_host}/coredump"
@@ -66,6 +66,7 @@ echo "Erased the dump on ${usage_host}"
 description = "Serial console over USB"
 run = "uvx --from platformio==6.2.0 pio device monitor -e c6"
 
-[tasks.secrets]
-description = "Write include/secrets.h from 1Password"
-run = "scripts/secrets.sh"
+[tasks.settings]
+description = "Write the bridge's settings from 1Password over USB: mise run settings [--hostname <name>]"
+usage = 'flag "--hostname <hostname>" help="Use this hostname, not the one in 1Password"'
+run = 'EZB_HOSTNAME="${usage_hostname:-}" scripts/settings.sh'

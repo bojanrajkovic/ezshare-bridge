@@ -1,16 +1,6 @@
-// Build-time settings. Credentials come from secrets.h; everything else has a default that
-// secrets.h (or -D build flags) can override.
+// Build-time options, each overridable with a -D build flag. Credentials and names that differ
+// between installs are in src/settings.h.
 #pragma once
-
-#if __has_include("secrets.h")
-#include "secrets.h"
-#else
-#error "include/secrets.h is missing: copy include/secrets.h.example or run `mise run secrets`"
-#endif
-
-#ifndef BRIDGE_HOSTNAME
-#define BRIDGE_HOSTNAME "ezshare-bridge"
-#endif
 
 #ifndef BRIDGE_VERSION
 #define BRIDGE_VERSION "dev"
@@ -61,10 +51,8 @@
 #define JOIN_TIMEOUT_SECONDS 30
 #endif
 
-// Syslog receiver for log lines (RFC 5424 over UDP). Empty turns shipping off.
-#ifndef SYSLOG_HOST
-#define SYSLOG_HOST ""
-#endif
+// Port of the syslog receiver (RFC 5424 over UDP). The receiver's host comes from the
+// `syslog_host` setting in NVS.
 #ifndef SYSLOG_PORT
 #define SYSLOG_PORT 514
 #endif

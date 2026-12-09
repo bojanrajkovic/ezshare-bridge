@@ -23,8 +23,9 @@ void logEvent(const char* level, const char* event, std::initializer_list<LogFie
 // together. 0 stops tagging.
 void setLogRun(uint32_t run);
 
-// Sends log lines written since the last call to SYSLOG_HOST as RFC 5424 syslog over UDP,
-// up to 50 per call, and records how far it got. Does nothing when SYSLOG_HOST is empty or
+// Sends the log lines written since the last call as RFC 5424 syslog over UDP to the host in the
+// syslog_host setting,
+// up to 50 per call, and records how far it got. Does nothing when syslog_host is empty or
 // the bridge is off the home network; the lines wait in the file until the next call.
 // UDP has no acknowledgement, so a datagram lost on the network is gone from the receiver
 // but stays in the file.
