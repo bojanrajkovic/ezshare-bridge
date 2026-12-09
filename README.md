@@ -381,6 +381,11 @@ and download decisions. It has no Arduino code, so the tests run natively agains
 card. `src/` is the firmware: `sync.cpp` (network switching, probes, downloads), `web.cpp`
 (`/files/` and `/metrics`) and `main.cpp` (setup and scheduling).
 
+Builds are reproducible: a clean checkout of a commit builds to the same `firmware.elf` in any
+directory, as long as `include/secrets.h` contains the same values. `scripts/version.py` sets the build time to the
+commit's time and takes local paths out of the ELF. A build from a tree with uncommitted changes
+isn't reproducible, and its version ends in `-dirty`.
+
 ## License
 
 MIT
