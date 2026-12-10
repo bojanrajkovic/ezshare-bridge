@@ -286,7 +286,7 @@ The build options below have defaults in `include/config.h`. Override one with a
 | `NTP_SERVER` | `pool.ntp.org` | |
 | `SYNC_INTERVAL_MINUTES` | `60` | |
 | `SYNC_WINDOW_START_HOUR`, `SYNC_WINDOW_END_HOUR` | `9`, `18` | Local hours when syncs may run. Keeps the bridge off the card overnight. |
-| `LOOKBACK_DAYS` | `7` | `DATALOG` folders this recent are checked every run |
+| `LOOKBACK_DAYS` | `3` | `DATALOG` folders this recent are checked every run |
 | `SYNC_TIME_BUDGET_SECONDS` | `5400` | A run goes home after this long, even with files left, so a hung run can't keep the bridge unreachable |
 | `JOIN_TIMEOUT_SECONDS` | `30` | |
 
@@ -368,8 +368,8 @@ A download goes to `<name>.part` and is renamed when its length matches the prob
 puller never sees a partial file. A transfer that stalls or comes up short resumes with a
 `Range` request, up to three times. The next run starts over.
 
-`DATALOG` folders inside `LOOKBACK_DAYS` are checked every run, since the CPAP may still be
-writing to them. A night the bridge doesn't have yet is copied into a hidden `.<date>` folder
+`DATALOG` folders inside `LOOKBACK_DAYS` are checked every run, since the CPAP adds sessions
+to a night's folder until noon the next day. A night the bridge doesn't have yet is copied into a hidden `.<date>` folder
 and renamed when a run finishes it without failures. Older nights the bridge has are skipped,
 so later runs stay short as the card fills up.
 

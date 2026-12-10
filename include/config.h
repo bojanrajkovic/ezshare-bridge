@@ -35,9 +35,11 @@
 
 // DATALOG folders this many days old or newer are checked every run. A night the bridge has
 // whole costs a few dozen probes: only its newest session and its EVE and CSL are re-checked,
-// and only names after its newest file are searched for.
+// and only names after its newest file are searched for. The CPAP adds sessions to a night's
+// folder only until noon the next day, so the default of 3 re-checks each folder a day longer
+// than it needs.
 #ifndef LOOKBACK_DAYS
-#define LOOKBACK_DAYS 7
+#define LOOKBACK_DAYS 3
 #endif
 
 // After this long on the card's network, the bridge goes home even with work left. It's long
