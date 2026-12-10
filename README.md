@@ -355,14 +355,17 @@ Names follow ResMed's conventions, and the bridge saves them in that case:
 - **Session timestamps.** File names are `<date>_<HHMMSS>_<type>.edf` and `.crc`, with the
   folder's date or the next day's. The bridge extends `<date>_` one digit at a time
   (`20261119_2*`, `20261119_22*`, ...) and drops every prefix that gets a 404.
-- **Files.** For each timestamp, it probes `BRP`, `PLD`, `SAD`, `EVE` and `CSL`, each `.edf`
-  and `.crc`. The three files of one session can be a second apart, so each timestamp is found
-  on its own.
+- **Files.** For each timestamp, it probes `BRP`, `PLD`, `SAD`, `EVE` and `CSL`. It probes the
+  `.edf` first, and probes the `.crc` only if the `.edf` exists. A timestamp usually has files of
+  only two or three of the five types, so this order skips most probes for missing files. The three files of one session can be a second apart, so each
+  timestamp is found on its own.
 
 Each exact-name probe also fetches the file's **signature**: its size plus, for an `.edf`, the
 record count at bytes 236–243 (the CPAP can rewrite it on close without changing the size),
 and for a `.crc`, its content. The bridge computes the same signature from its own copy. A
-file is copied when the copy is missing, the signatures differ, or its `.crc` changed.
+file is copied when the copy is missing, the signatures differ, or its `.crc` changed. A `.crc`
+probe already returns the whole file, so the bridge saves those bytes instead of downloading
+the `.crc` again.
 
 A download goes to `<name>.part` and is renamed when its length matches the probe's size, so a
 puller never sees a partial file. A transfer that stalls or comes up short resumes with a
