@@ -189,6 +189,51 @@ CopyResult copyBody(HTTPClient& http, fs::File& out) {
     return r;
 }
 
+// Renames a finished <path>.part over the copy at `path` and logs the copy. Returns false, and
+// fails the run, if the rename fails.
+bool commitCopy(const String& path, const String& partPath, uint64_t total, uint32_t startMs, Run& run) {
+    // FAT can't rename over an existing file. The puller keeps the previous copy meanwhile.
+    // The rename sometimes fails right after a large download, so the bridge retries it once
+    // after 200 ms before it logs the error with errno.
+    SD.remove(path);
+    bool renamed = SD.rename(partPath, path);
+    if (!renamed) {
+        delay(200);
+        SD.remove(path);
+        renamed = SD.rename(partPath, path);
+    }
+    if (!renamed) {
+        logEvent("error", "sd_error", {text("op", "rename"), text("path", path), num("errno", errno)});
+        run.pending++;
+        run.fail(SyncResult::SdError);
+        return false;
+    }
+    metrics.filesDownloaded++;
+    metrics.bytesDownloaded += total;
+    logEvent("info", "copied", {text("path", path), num("bytes", static_cast<int64_t>(total)), num("ms", millis() - startMs)});
+    return true;
+}
+
+// Writes `content`, which a probe already returned, to `name` so the bridge doesn't download the
+// file again. A .crc probe returns the whole file.
+bool saveProbed(const Folder& folder, const std::string& name, const std::string& content, Run& run) {
+    if (run.stopForTime()) return false;
+    const uint32_t startMs = millis();
+    const String path = folder.local + "/" + name.c_str();
+    const String partPath = path + ".part";
+    fs::File part = SD.open(partPath, "w");
+    const bool written = part && part.write(reinterpret_cast<const uint8_t*>(content.data()), content.size()) == content.size();
+    if (part) part.close();
+    if (!written) {
+        logEvent("error", "sd_error", {text("op", "write"), text("path", partPath)});
+        SD.remove(partPath);
+        run.pending++;
+        run.fail(SyncResult::SdError);
+        return false;
+    }
+    return commitCopy(path, partPath, content.size(), startMs, run);
+}
+
 // Streams `name` into <name>.part, resuming with a Range request when a transfer stalls or
 // comes up short, and renames it over the copy once it has all `total` bytes.
 bool download(const Folder& folder, const std::string& name, uint64_t total, Run& run) {
@@ -220,6 +265,9 @@ bool download(const Folder& folder, const std::string& name, uint64_t total, Run
             if (have > 0) http.addHeader("Range", "bytes=" + String(have) + "-");
             code = http.GET();
         }
+        // The CPAP may have appended to the file since the probe, so the Content-Length of a 200
+        // reply replaces the probe's size.
+        if (code == HTTP_CODE_OK && http.getSize() > 0) total = static_cast<uint64_t>(http.getSize());
         const CopyResult copied = code == expected ? copyBody(http, part) : CopyResult{};
         // size() returns the size in the FAT directory entry, which counts only flushed writes.
         part.flush();
@@ -234,29 +282,7 @@ bool download(const Folder& folder, const std::string& name, uint64_t total, Run
             logEvent("warn", "download_restarted", {text("path", path), num("status", code)});
             continue;
         }
-        if (got == total) {
-            // FAT can't rename over an existing file. The puller keeps the previous copy meanwhile.
-            // The rename has failed now and then right after a large download, so it gets a
-            // second try before the bridge logs the error with errno.
-            SD.remove(path);
-            bool renamed = SD.rename(partPath, path);
-            if (!renamed) {
-                delay(200);
-                SD.remove(path);
-                renamed = SD.rename(partPath, path);
-            }
-            if (!renamed) {
-                logEvent("error", "sd_error", {text("op", "rename"), text("path", path), num("errno", errno)});
-                run.pending++;
-                run.fail(SyncResult::SdError);
-                return false;
-            }
-            metrics.filesDownloaded++;
-            metrics.bytesDownloaded += total;
-            logEvent("info", "copied", {text("path", path), num("bytes", static_cast<int64_t>(total)),
-                                        num("ms", millis() - startMs)});
-            return true;
-        }
+        if (got == total) return commitCopy(path, partPath, total, startMs, run);
         logEvent("warn", "download_stalled",
                  {text("path", path), num("bytes", got), num("total", static_cast<int64_t>(total)),
                   text("cause", copied.cause), num("chunk", copied.chunk), num("written", copied.written),
@@ -270,29 +296,36 @@ bool download(const Folder& folder, const std::string& name, uint64_t total, Run
     return false;
 }
 
-// Probes `name` and its .crc companion, if it has one, and copies whichever changed. The
-// .crc is copied after the file it checksums, so a failed download is retried next run.
+// Probes `name`, and if the card has it, probes its .crc companion too. Copies whichever
+// changed, the .crc after the file it checksums, so a failed download is retried next run. The
+// bridge skips any .crc whose file is missing from the card.
 void syncFile(const Folder& folder, const std::string& name, Run& run) {
+    const ProbeReply r = probe(folder, name, run);
+    if (r.status != ProbeStatus::Hit) return;
+
     const std::string crc = ezshare::crcCompanion(name);
     std::optional<Signature> crcRemote;
     bool crcChanged = false;
     if (!crc.empty()) {
-        const ProbeReply r = probe(folder, crc, run);
-        if (r.status == ProbeStatus::Failed) return;
-        if (r.status == ProbeStatus::Hit) {
-            crcRemote = r.signature;
-            crcChanged = ezshare::needsDownload(localSignature(folder, crc), r.signature, false);
+        const ProbeReply c = probe(folder, crc, run);
+        if (c.status == ProbeStatus::Failed) return;
+        if (c.status == ProbeStatus::Hit) {
+            crcRemote = c.signature;
+            crcChanged = ezshare::needsDownload(localSignature(folder, crc), c.signature, false);
         }
     }
 
-    const ProbeReply r = probe(folder, name, run);
-    if (r.status == ProbeStatus::Failed) return;
     bool ok = true;
-    if (r.status == ProbeStatus::Hit &&
-        ezshare::needsDownload(localSignature(folder, name), r.signature, crcChanged)) {
+    if (ezshare::needsDownload(localSignature(folder, name), r.signature, crcChanged)) {
         ok = download(folder, name, r.signature.size, run);
     }
-    if (ok && crcChanged) download(folder, crc, crcRemote->size, run);
+    if (!ok || !crcChanged) return;
+    // A .crc probe asks for the whole file, so its signature bytes are the file's content.
+    if (crcRemote->bytes.size() == crcRemote->size) {
+        saveProbed(folder, crc, crcRemote->bytes, run);
+    } else {
+        download(folder, crc, crcRemote->size, run);
+    }
 }
 
 void syncRoot(Run& run) {
