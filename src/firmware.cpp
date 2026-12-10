@@ -5,6 +5,8 @@
 #include <esp_app_desc.h>
 #include <esp_ota_ops.h>
 
+#include <optional>
+
 #include "config.h"
 #include "log.h"
 
@@ -26,7 +28,7 @@ enum class ImageState { Confirmed, Pending, ConfirmFailed };
 
 Ticker deadline;
 ImageState state = ImageState::Confirmed;
-uint32_t loopStartMs = 0;
+std::optional<uint32_t> loopStartMs;  // set on the first loop() call
 
 String loadTrying() {
     Preferences prefs;
@@ -76,8 +78,8 @@ void logRejectedImage() {
 
 void confirmFirmwareWhenSettled() {
     if (state != ImageState::Pending) return;
-    if (loopStartMs == 0) loopStartMs = millis() | 1;
-    if (millis() - loopStartMs < kSettleMs) return;
+    if (!loopStartMs) loopStartMs = millis();
+    if (millis() - *loopStartMs < kSettleMs) return;
     const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
     if (err != ESP_OK) {
         // The deadline stays set, so the bridge restarts into the previous image.
