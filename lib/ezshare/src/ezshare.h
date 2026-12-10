@@ -53,10 +53,6 @@ struct KnownNight {
 // whole.
 std::optional<KnownNight> planKnownNight(const std::vector<std::string>& names);
 
-// The three-letter stems of SETTINGS file names ("AGL.tgt", "AGL.crc", "ABR.log"), sorted and
-// without repeats. Other names are skipped.
-std::vector<std::string> settingsStems(const std::vector<std::string>& names);
-
 // Alphabets for the HHMMSS part of a DATALOG file name. A night folder holds sessions that
 // start after noon on its date and before noon the next day, so names with the folder's
 // date have hours 1x-2x and names with the next date have 0x-1x.
