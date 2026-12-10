@@ -356,24 +356,23 @@ ezshare::Date localToday() {
 
 constexpr const char* kSettingsListedPath = "/.bridge/settings-listed";
 
-// SETTINGS holds about 40 files with three-letter names that rarely change, and finding the
-// names takes about 1,000 probes. So the names are searched for once a day, or when the bridge
-// has none; other runs re-check only the files it already has.
+// SETTINGS holds about 40 files with three-letter names, and finding the names takes about
+// 1,000 probes. The files change only when someone changes the CPAP's settings, so the bridge
+// syncs them once a day. The day's first run searches for the names and copies the files that
+// changed. The day's other runs return early.
 void syncSettings(Run& run) {
     const Folder settings{"..%5CSETTINGS", "/SETTINGS"};
     const std::string today = ezshare::folderName(localToday());
-    std::vector<std::string> stems = ezshare::settingsStems(localNames(settings.local));
     String listedOn;
     if (fs::File f = SD.open(kSettingsListedPath, "r")) {
         listedOn = f.readStringUntil('\n');
         f.close();
     }
-    const bool search = stems.empty() || listedOn != today.c_str();
-    if (search) {
-        stems.clear();
-        const auto exists = [&](const std::string& p) { return probeExists(settings, p, run); };
-        if (!ezshare::expand("", std::vector<std::string_view>(3, ezshare::kLetters), exists, stems)) return;
-    }
+    if (listedOn == today.c_str() && SD.exists(settings.local)) return;
+
+    std::vector<std::string> stems;
+    const auto exists = [&](const std::string& p) { return probeExists(settings, p, run); };
+    if (!ezshare::expand("", std::vector<std::string_view>(3, ezshare::kLetters), exists, stems)) return;
     SD.mkdir(settings.local);
     const uint32_t failuresBefore = run.failures;
     for (const auto& stem : stems) {
@@ -381,7 +380,7 @@ void syncSettings(Run& run) {
         syncFile(settings, stem + ".tgt", run);
         syncFile(settings, stem + ".log", run);
     }
-    if (search && run.failures == failuresBefore) {
+    if (run.failures == failuresBefore) {
         if (fs::File f = SD.open(kSettingsListedPath, "w")) {
             f.print(today.c_str());
             f.close();
