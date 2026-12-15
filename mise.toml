@@ -2,7 +2,7 @@
 
 [tools]
 "aqua:1password/cli" = "v2.42.0"  # the real op: `mise run settings` signs in with your password
-uv = "0.13.14"
+uv = "0.13.15"
 
 [tasks.test]
 description = "Run the discovery and download decision tests on this machine"
